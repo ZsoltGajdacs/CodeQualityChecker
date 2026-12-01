@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><AssemblyName>cqc-csharp-worker</AssemblyName></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Cqc.CSharp/Cqc.CSharp.csproj" />
+  </ItemGroup>
+</Project>

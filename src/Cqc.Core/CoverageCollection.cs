@@ -13,11 +13,13 @@ internal sealed record CoverageInput
 /// <summary>Validates saved coverage and normalizes native reports from the current build.</summary>
 internal sealed class CoverageCollection(IEnumerable<ILanguageAnalyzer> adapters)
 {
+    private readonly Dictionary<string, ILanguageExecution> drivers = adapters.OfType<ILanguageExecution>()
+        .ToDictionary(driver => driver.Language, StringComparer.Ordinal);
+
     internal async Task<CoverageEvidence?> CollectAsync(CoverageInput input, List<Diagnostic> diagnostics, CancellationToken token)
     {
-        var drivers = adapters.OfType<ILanguageExecution>().ToDictionary(x => x.Language, StringComparer.Ordinal);
         if (input.Artifacts is not { } artifacts) return await ReadCachedAsync(input, drivers.Values, diagnostics, token);
-        return BuildEvidence(input, artifacts, drivers, diagnostics);
+        return await BuildEvidenceAsync(input, artifacts, diagnostics, token);
     }
 
     private static async Task<CoverageEvidence?> ReadCachedAsync(CoverageInput input, IEnumerable<ILanguageExecution> drivers,
@@ -30,12 +32,14 @@ internal sealed class CoverageCollection(IEnumerable<ILanguageAnalyzer> adapters
         return MatchIdentities(cached, drivers, diagnostics);
     }
 
-    private static CoverageEvidence BuildEvidence(CoverageInput input, BuildArtifacts artifacts,
-        Dictionary<string, ILanguageExecution> drivers, ICollection<Diagnostic> diagnostics)
+    private async Task<CoverageEvidence> BuildEvidenceAsync(CoverageInput input, BuildArtifacts artifacts,
+        ICollection<Diagnostic> diagnostics, CancellationToken token)
     {
-        var entries = artifacts.Results.SelectMany(build =>
-                drivers[build.Language].ReadCoverage(build, input.Facts.Methods.Where(method => method.Language == build.Language), diagnostics))
-            .GroupBy(method => method.MethodId).Where(group => group.Count() == 1).Select(group => group.Single())
+        var methods = new List<MethodCoverage>();
+        foreach (var build in artifacts.Results)
+            methods.AddRange(await drivers[build.Language].ReadCoverageAsync(build,
+                input.Facts.Methods.Where(method => method.Language == build.Language), diagnostics, token));
+        var entries = methods.GroupBy(method => method.MethodId).Where(group => group.Count() == 1).Select(group => group.Single())
             .OrderBy(method => method.MethodId, StringComparer.Ordinal).ToArray();
         var versions = artifacts.ToolVersions;
         foreach (var build in artifacts.Results)
