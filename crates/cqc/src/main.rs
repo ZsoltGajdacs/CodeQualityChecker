@@ -3,13 +3,23 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use cqc_adapters::{FileDiscovery, FileReportStore};
+use cqc_adapters::{FileDiscovery, FileReportStore, WorkspaceReview};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let reports = Arc::new(FileReportStore::new()?);
     let sweep = tokio::spawn(sweep_reports(reports.clone()));
-    let result = cqc_mcp::serve_stdio(FileDiscovery::default(), reports).await;
+    let executable = std::env::current_exe()?;
+    let package = executable
+        .parent()
+        .expect("executable directory")
+        .to_owned();
+    let result = cqc_mcp::serve_stdio(
+        FileDiscovery::new(package.clone()),
+        WorkspaceReview::new(package),
+        reports,
+    )
+    .await;
     sweep.abort();
     result
 }

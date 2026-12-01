@@ -274,8 +274,7 @@ def run(arguments):
         sessions = [open_session(stack, package) for package in (arguments.reference, arguments.candidate)]
         compare_catalogs(sessions, selected_tools)
         for case in dict.fromkeys(arguments.case or CASES):
-            defaults = TOOLS if case == 'mixed' else ('inspect_project', 'check_all')
-            run_case(sessions, case, directory / case, selected_tools or defaults)
+            run_case(sessions, case, directory / case, selected_tools or TOOLS)
 
 
 def main():

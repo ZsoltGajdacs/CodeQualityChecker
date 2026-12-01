@@ -1,0 +1,362 @@
+[
+  {
+    "name": "check_code_quality",
+    "description": "Review the whole repository. Source-only by default, with static complexity, structural duplication, and Git-backed change hotspots. 10 is the desired score. execute=true permits project-controlled builds and tests in the checkout and adds local Sonar findings for C# and TypeScript.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "object",
+          "properties": {
+            "projectRoot": {
+              "type": "string"
+            },
+            "execute": {
+              "description": "When true, permits project-controlled restores, builds and tests in the checkout and runs applicable local Sonar rules. Defaults to false.",
+              "type": "boolean"
+            },
+            "configPath": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutSeconds": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "projectRoot"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "request"
+      ]
+    }
+  },
+  {
+    "name": "check_uncommitted_changes_quality",
+    "description": "Score Git-touched methods and other source locations using current working-tree contents and repository context. Review new files in full. Source-only by default, with scored and unscored production file counts and diagnostics by scope. 10 is the desired score. execute=true permits project-controlled builds and tests in the checkout and adds local Sonar findings on touched C# and TypeScript lines.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "object",
+          "properties": {
+            "projectRoot": {
+              "type": "string"
+            },
+            "execute": {
+              "description": "When true, permits project-controlled restores, builds and tests in the checkout and runs applicable local Sonar rules. Defaults to false.",
+              "type": "boolean"
+            },
+            "configPath": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutSeconds": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "projectRoot"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "request"
+      ]
+    }
+  },
+  {
+    "name": "check_test_quality",
+    "description": "JUnit 5/xUnit test structure, assertions and helper complexity with evidence locations. 10 is the desired score. execute=true explicitly permits project builds/tests/restores in the checkout.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "object",
+          "properties": {
+            "projectRoot": {
+              "type": "string"
+            },
+            "scope": {
+              "description": "Selection scope: repository (default) checks all source files; paths checks the supplied paths; changed without gitBase checks staged, unstaged, and untracked source files. Checks assess whole selected files using current working-tree content and repository context, so findings may reference unselected counterpart files.",
+              "type": "string"
+            },
+            "paths": {
+              "description": "Project-relative files or directories to select when scope is paths.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "gitBase": {
+              "description": "Optional Git commit or branch to compare against when scope is changed. Omit for uncommitted changes only. An explicit base also includes untracked source files. Checks always read current working-tree content, including unstaged edits to staged files.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "execute": {
+              "type": "boolean"
+            },
+            "configPath": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reportPath": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutSeconds": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "projectRoot"
+          ]
+        }
+      },
+      "required": [
+        "request"
+      ]
+    }
+  },
+  {
+    "name": "check_duplication",
+    "description": "Structural duplicate groups within each language using repository context and selected file/class scores. Verified matches can be reported while scores for an incomplete comparison pool are unavailable. 10 is the desired score. execute=true explicitly permits project builds/tests/restores in the checkout.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "object",
+          "properties": {
+            "projectRoot": {
+              "type": "string"
+            },
+            "scope": {
+              "description": "Selection scope: repository (default) checks all source files; paths checks the supplied paths; changed without gitBase checks staged, unstaged, and untracked source files. Checks assess whole selected files using current working-tree content and repository context, so findings may reference unselected counterpart files.",
+              "type": "string"
+            },
+            "paths": {
+              "description": "Project-relative files or directories to select when scope is paths.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "gitBase": {
+              "description": "Optional Git commit or branch to compare against when scope is changed. Omit for uncommitted changes only. An explicit base also includes untracked source files. Checks always read current working-tree content, including unstaged edits to staged files.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "execute": {
+              "type": "boolean"
+            },
+            "configPath": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reportPath": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutSeconds": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "projectRoot"
+          ]
+        }
+      },
+      "required": [
+        "request"
+      ]
+    }
+  },
+  {
+    "name": "check_dependencies",
+    "description": "Semantic type dependencies, cycles, coupling, and optional component boundaries. Incomplete resolution prevents scoring. Not a package vulnerability scan. 10 is the desired score. execute=true explicitly permits project builds/tests/restores in the checkout.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "object",
+          "properties": {
+            "projectRoot": {
+              "type": "string"
+            },
+            "scope": {
+              "description": "Selection scope: repository (default) checks all source files; paths checks the supplied paths; changed without gitBase checks staged, unstaged, and untracked source files. Checks assess whole selected files using current working-tree content and repository context, so findings may reference unselected counterpart files.",
+              "type": "string"
+            },
+            "paths": {
+              "description": "Project-relative files or directories to select when scope is paths.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "gitBase": {
+              "description": "Optional Git commit or branch to compare against when scope is changed. Omit for uncommitted changes only. An explicit base also includes untracked source files. Checks always read current working-tree content, including unstaged edits to staged files.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "execute": {
+              "type": "boolean"
+            },
+            "configPath": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reportPath": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutSeconds": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "projectRoot"
+          ]
+        }
+      },
+      "required": [
+        "request"
+      ]
+    }
+  },
+  {
+    "name": "check_hotspots",
+    "description": "Score change hotspots using local first-parent Git history, class length, and constructor parameter count. Supports repository, path, and changed-file selection. Always source-only. 10 is the desired score.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "object",
+          "properties": {
+            "projectRoot": {
+              "type": "string"
+            },
+            "scope": {
+              "description": "Select whole files using repository (default), paths, or changed scope.",
+              "type": "string"
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "gitBase": {
+              "description": "Optional comparison base for changed-file selection. Hotspot history always starts at HEAD.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "configPath": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutSeconds": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "projectRoot"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "request"
+      ]
+    }
+  },
+  {
+    "name": "check_all",
+    "description": "Run all five scored quality families with shared discovery and parsing. Scores are separate per family and file/class. 10 is the desired score. execute=true permits project builds, tests and restores in the checkout and adds local Sonar findings for selected C# and TypeScript files.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "object",
+          "properties": {
+            "projectRoot": {
+              "type": "string"
+            },
+            "scope": {
+              "description": "Selection scope: repository (default) checks all source files; paths checks the supplied paths; changed without gitBase checks staged, unstaged, and untracked source files. Checks assess whole selected files using current working-tree content and repository context, so findings may reference unselected counterpart files.",
+              "type": "string"
+            },
+            "paths": {
+              "description": "Project-relative files or directories to select when scope is paths.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "gitBase": {
+              "description": "Optional Git commit or branch to compare against when scope is changed. Omit for uncommitted changes only. An explicit base also includes untracked source files. Checks always read current working-tree content, including unstaged edits to staged files.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "execute": {
+              "type": "boolean"
+            },
+            "configPath": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reportPath": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutSeconds": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "projectRoot"
+          ]
+        }
+      },
+      "required": [
+        "request"
+      ]
+    }
+  }
+]

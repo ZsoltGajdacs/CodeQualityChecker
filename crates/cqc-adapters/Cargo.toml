@@ -6,8 +6,11 @@ rust-version.workspace = true
 
 [dependencies]
 cqc-app = { path = "../cqc-app" }
+cqc-domain = { path = "../cqc-domain" }
 roxmltree = "0.21.2"
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtrip"] }
+serde = { version = "1", features = ["derive"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 sha2 = "0.10.9"
 blake3 = "1"
 getrandom = "0.4"

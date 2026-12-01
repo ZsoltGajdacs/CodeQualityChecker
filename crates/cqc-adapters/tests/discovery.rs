@@ -298,3 +298,37 @@ fn rejects_ambiguous_names_and_fingerprints_wrapper_permission_changes() {
     let error = discovery.discover(&request).unwrap_err();
     assert!(error.to_string().contains("Path contains a backslash"));
 }
+
+#[test]
+fn configuration_fingerprints_match_the_previous_dotnet_host() {
+    let tree = Tree::new();
+    let discovery = FileDiscovery::default();
+    let mut request = tree.request(Scope::Repository);
+    let defaults = discovery.discover(&request).unwrap();
+    assert_eq!(
+        defaults.configuration_fingerprint,
+        "84031f469d1f338bb319d5d48f43c6820c455ce174bd0c8679555c856a792a47"
+    );
+    assert_eq!(
+        defaults.quality_config,
+        cqc_domain::QualityConfig::default()
+    );
+
+    tree.write("override.json", r#"{"cRAPThreshold":1e17,"duplicateSimilarity":0.00001,"components":{"\uE000":["é"],"𐀀":["中<+>\"'&`"],"A":["A.*"]},"allowedDependencies":{"𐀀":["A","*"],"A":["\uE000"]},"forbiddenDependencies":[["A","𐀀"]],"exclude":["windows\\**","\tignored","a😀b"],"hotspots":{"editCommits":{"upper":40},"classLines":{"lower":10}}}"#);
+    request.config_path = Some("override.json".into());
+    let explicit = discovery.discover(&request).unwrap();
+    assert_eq!(
+        explicit.configuration_fingerprint,
+        "757ce8891a1b3ce964cae6fd39c41e4e2e1fb595c8ae20bd018ca77cec4ea6c3"
+    );
+    assert_eq!(explicit.quality_config.hotspots.edit_commits.upper, 40);
+    assert_eq!(
+        explicit
+            .quality_config
+            .hotspots
+            .constructor_parameters
+            .lower,
+        7
+    );
+    assert_eq!(explicit.quality_config.hotspots.class_lines.lower, 10);
+}

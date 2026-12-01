@@ -1,8 +1,8 @@
-mod config;
-mod git;
+pub(crate) mod config;
+pub(crate) mod git;
 mod glob;
-mod language;
-mod text;
+pub(crate) mod language;
+pub(crate) mod text;
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -15,6 +15,9 @@ use cqc_app::{
     ProjectModule, ProjectSnapshot, Scope,
 };
 use sha2::{Digest, Sha256};
+
+pub(crate) use config::default_project_config_json;
+use config::load_quality_config;
 
 use self::glob::Glob;
 use self::language::{DEFINITIONS, LanguageFiles, prerequisites};
@@ -73,7 +76,13 @@ impl Discovery for FileDiscovery {
             control,
             definitions: DEFINITIONS.iter().map(LanguageFiles::new).collect(),
         };
-        let exclude = config::exclusions(&root, request.config_path.as_deref())?;
+        let (quality_config, configuration_fingerprint) =
+            load_quality_config(&root, request.config_path.as_deref())?;
+        let exclude = quality_config
+            .exclude
+            .iter()
+            .map(|pattern| Glob::new(pattern))
+            .collect::<Vec<_>>();
         let mut inventory = scan.enumerate(&exclude)?;
         let forced_inputs = scan.ignored_build_inputs(&inventory);
         git::remove_ignored(&root, &mut inventory, control)?;
@@ -98,6 +107,8 @@ impl Discovery for FileDiscovery {
             selected_files,
             modules,
             source_fingerprint,
+            quality_config,
+            configuration_fingerprint,
             diagnostics,
             prerequisites,
         })

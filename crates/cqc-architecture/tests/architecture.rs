@@ -30,6 +30,7 @@ fn layer(name: &str) -> Option<Layer> {
                 "time",
                 "tempfile",
                 "rustix",
+                "zip",
             ],
         ),
         "cqc-mcp" => (&["cqc-app"], &["rmcp", "serde", "serde_json", "tokio"]),

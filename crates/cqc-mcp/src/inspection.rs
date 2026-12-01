@@ -1,16 +1,13 @@
-use std::collections::{BTreeMap, BTreeSet};
-
-use cqc_app::report::{InspectionReport, Row, Section};
+use cqc_app::report::{ReportArtifact, ReportKind, Row, Section};
 use cqc_app::{Diagnostic, DiagnosticScope, ProjectModule, ProjectSnapshot};
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::TARGET;
 
-pub(super) fn project(snapshot: ProjectSnapshot, scope: &str) -> (InspectionReport, Value) {
-    let (counts, remaining) = counts(snapshot.diagnostics.iter().chain(&snapshot.prerequisites));
+pub(super) fn project(snapshot: ProjectSnapshot, scope: &str) -> (ReportArtifact, Value) {
     let diagnostics: Vec<_> = snapshot.diagnostics.iter().map(diagnostic_json).collect();
     let prerequisites: Vec<_> = snapshot.prerequisites.iter().map(diagnostic_json).collect();
+    let (counts, remaining) = super::diagnostics::counts(diagnostics.iter().chain(&prerequisites));
     let modules: Vec<_> = snapshot.modules.iter().map(module_json).collect();
     let summary = json!({
         "sourceFingerprint": snapshot.source_fingerprint,
@@ -68,7 +65,8 @@ pub(super) fn project(snapshot: ProjectSnapshot, scope: &str) -> (InspectionRepo
         "prerequisites": prerequisites,
     });
     (
-        InspectionReport {
+        ReportArtifact {
+            kind: ReportKind::Inspection,
             raw_json: raw.to_string(),
             rows,
         },
@@ -76,15 +74,13 @@ pub(super) fn project(snapshot: ProjectSnapshot, scope: &str) -> (InspectionRepo
     )
 }
 
-fn row(section: Section, diagnostic_code: Option<&'static str>, value: &Value) -> Row {
-    Row {
-        section,
-        diagnostic_code,
-        json: value.to_string(),
-    }
+fn row(section: Section, diagnostic_code: Option<&str>, value: &Value) -> Row {
+    let mut row = Row::new(section, value.to_string());
+    row.index.diagnostic_code = diagnostic_code.map(str::to_owned);
+    row
 }
 
-fn module_json(module: &ProjectModule) -> Value {
+pub(super) fn module_json(module: &ProjectModule) -> Value {
     json!({
         "language": module.language.as_str(),
         "path": module.path,
@@ -107,47 +103,4 @@ fn diagnostic_json(diagnostic: &Diagnostic) -> Value {
         value["extension"] = json!(extension);
     }
     value
-}
-
-#[derive(Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DiagnosticCount<'a> {
-    code: &'a str,
-    count: usize,
-    #[serde(skip_serializing_if = "is_zero")]
-    selected_count: usize,
-    #[serde(skip_serializing_if = "is_zero")]
-    context_count: usize,
-    #[serde(skip_serializing_if = "is_zero")]
-    project_wide_count: usize,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    extensions: BTreeSet<&'a str>,
-}
-
-fn is_zero(number: &usize) -> bool {
-    *number == 0
-}
-
-fn counts<'a>(
-    diagnostics: impl Iterator<Item = &'a Diagnostic>,
-) -> (Vec<DiagnosticCount<'a>>, usize) {
-    let mut groups = BTreeMap::new();
-    for diagnostic in diagnostics {
-        let group = groups.entry(diagnostic.code).or_insert(DiagnosticCount {
-            code: diagnostic.code,
-            ..DiagnosticCount::default()
-        });
-        group.count += 1;
-        match diagnostic.scope {
-            DiagnosticScope::Selected => group.selected_count += 1,
-            DiagnosticScope::Context => group.context_count += 1,
-            DiagnosticScope::Project => group.project_wide_count += 1,
-        }
-        group.extensions.extend(diagnostic.extension.as_deref());
-    }
-    let mut ordered: Vec<_> = groups.into_values().collect();
-    ordered.sort_by_key(|group| group.selected_count == 0);
-    let remaining = ordered.len().saturating_sub(20);
-    ordered.truncate(20);
-    (ordered, remaining)
 }

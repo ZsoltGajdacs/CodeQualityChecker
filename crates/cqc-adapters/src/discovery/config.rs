@@ -1,38 +1,53 @@
+pub(crate) mod fingerprint;
+
+pub(crate) use fingerprint::default_project_config_json;
+
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
 use cqc_app::DiscoveryError;
+use cqc_domain::{HotspotRange, HotspotThresholds, QualityConfig};
 use serde_json::{Map, Value};
 
-use super::{full_path, glob::Glob, invalid, text};
+use super::{full_path, invalid, text};
 
 const INVALID_POLICY: &str =
     "Invalid component policy. Declare components before referring to them.";
 
-pub(super) fn exclusions(
+pub fn load_quality_config(
     root: &Path,
     explicit: Option<&Path>,
-) -> Result<Vec<Glob>, DiscoveryError> {
+) -> Result<(QualityConfig, String), DiscoveryError> {
     let path = explicit.map_or_else(|| root.join(".cqc.json"), |path| full_path(root, path));
-    let config = match read(&path, explicit.is_some())? {
+    let mut quality = match read(&path, explicit.is_some())? {
         Some(config) => {
             general_settings(&config, explicit.is_none()).map_err(|error| error.at(&path))?
         }
-        None => Vec::new(),
+        None => QualityConfig::default(),
     };
     if explicit.is_none() {
         let path = root.join(".cqc/config.json");
         if let Some(project) = read(&path, false)? {
-            project_settings(&project).map_err(|error| error.at(&path))?;
+            quality.hotspots = project_settings(&project).map_err(|error| error.at(&path))?;
         }
     }
-    Ok(config)
+    let fingerprint = fingerprint::configuration(&quality);
+    Ok((quality, fingerprint))
 }
 
 fn read(path: &Path, required: bool) -> Result<Option<Map<String, Value>>, DiscoveryError> {
     let data = match text::read(path) {
         Ok(data) => data,
-        Err(error) if !required && error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error)
+            if !required
+                && matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+        {
+            return Ok(None);
+        }
         Err(error) => return Err(ConfigError::Shape(error.to_string()).at(path)),
     };
     let value: Value = serde_json::from_str(&data)
@@ -50,156 +65,157 @@ fn object(value: &Value) -> Result<Map<String, Value>, ConfigError> {
         .collect())
 }
 
-fn general_settings(config: &Map<String, Value>, legacy: bool) -> Result<Vec<Glob>, ConfigError> {
+fn general_settings(
+    config: &Map<String, Value>,
+    legacy: bool,
+) -> Result<QualityConfig, ConfigError> {
     if legacy && config.contains_key("hotspots") {
         return Err(shape(
             "Set 'hotspots' in .cqc/config.json or pass this file as configPath.",
         ));
     }
+    let mut quality = QualityConfig::default();
     for (field, value) in config {
-        match field.as_str() {
-            "complexitythreshold"
-            | "testlinesthreshold"
-            | "duplicateminlines"
-            | "duplicateminnodes" => threshold(field, value, Threshold::PositiveInteger)?,
-            "crapthreshold" => threshold(field, value, Threshold::Interval(f64::MAX))?,
-            "duplicatesimilarity" => threshold(field, value, Threshold::Interval(1.0))?,
-            "hotspots" => hotspots(value)?,
-            "components" | "alloweddependencies" | "forbiddendependencies" | "exclude" => {}
-            _ => return Err(unknown(field)),
-        }
+        apply(&mut quality, field, value)?;
     }
-    component_policy(config)?;
-    let excludes = string_array(config.get("exclude"))?;
-    if excludes.iter().any(|pattern| pattern.trim().is_empty()) {
-        return Err(ConfigError::Policy);
-    }
-    Ok(excludes.into_iter().map(Glob::new).collect())
+    validate_policy(&quality)?;
+    Ok(quality)
 }
 
-fn project_settings(config: &Map<String, Value>) -> Result<(), ConfigError> {
-    for (field, value) in config {
-        match field.as_str() {
-            "hotspots" => hotspots(value)?,
-            _ => return Err(unknown(field)),
-        }
-    }
-    Ok(())
-}
-
-fn component_policy(config: &Map<String, Value>) -> Result<(), ConfigError> {
-    let components = string_map(config.get("components"))?;
-    if components.iter().any(|(name, patterns)| {
-        name.trim().is_empty() || patterns.iter().any(|pattern| pattern.trim().is_empty())
-    }) {
-        return Err(ConfigError::Policy);
-    }
-    let allowed = string_map(config.get("alloweddependencies"))?;
-    if allowed.iter().any(|(name, links)| {
-        !components.contains_key(name)
-            || links
+fn apply(quality: &mut QualityConfig, field: &str, value: &Value) -> Result<(), ConfigError> {
+    match field {
+        "complexitythreshold" => quality.complexity_threshold = positive_integer(field, value)?,
+        "testlinesthreshold" => quality.test_lines_threshold = positive_integer(field, value)?,
+        "duplicateminlines" => quality.duplicate_min_lines = positive_integer(field, value)?,
+        "duplicateminnodes" => quality.duplicate_min_nodes = positive_integer(field, value)?,
+        "crapthreshold" => quality.crap_threshold = interval(field, value, f64::MAX)?,
+        "duplicatesimilarity" => quality.duplicate_similarity = interval(field, value, 1.0)?,
+        "hotspots" => quality.hotspots = hotspots(value)?,
+        "components" => quality.components = string_map(value)?,
+        "alloweddependencies" => quality.allowed_dependencies = string_map(value)?,
+        "forbiddendependencies" => {
+            quality.forbidden_dependencies = value
+                .as_array()
+                .ok_or(ConfigError::Policy)?
                 .iter()
-                .any(|target| *target != "*" && !components.contains_key(target))
-    }) {
+                .map(string_array)
+                .collect::<Result<_, _>>()?
+        }
+        "exclude" => quality.exclude = string_array(value)?,
+        _ => return Err(unknown(field)),
+    }
+    Ok(())
+}
+
+fn project_settings(config: &Map<String, Value>) -> Result<HotspotThresholds, ConfigError> {
+    if let Some(field) = config.keys().find(|field| field.as_str() != "hotspots") {
+        return Err(unknown(field));
+    }
+    config
+        .get("hotspots")
+        .map_or_else(|| Ok(HotspotThresholds::default()), hotspots)
+}
+
+fn validate_policy(quality: &QualityConfig) -> Result<(), ConfigError> {
+    let components = &quality.components;
+    let valid_target = |name: &String| components.contains_key(name);
+    if components.keys().any(|name| name.trim().is_empty())
+        || quality.allowed_dependencies.iter().any(|(name, links)| {
+            !valid_target(name)
+                || links
+                    .iter()
+                    .any(|target| target != "*" && !valid_target(target))
+        })
+        || quality
+            .forbidden_dependencies
+            .iter()
+            .any(|pair| pair.len() != 2 || !pair.iter().all(valid_target))
+    {
         return Err(ConfigError::Policy);
     }
-    if let Some(forbidden) = config.get("forbiddendependencies") {
-        validate_forbidden(forbidden, &components)?;
-    }
     Ok(())
 }
 
-fn validate_forbidden(
-    forbidden: &Value,
-    components: &std::collections::BTreeMap<&str, Vec<&str>>,
-) -> Result<(), ConfigError> {
-    for value in forbidden.as_array().ok_or(ConfigError::Policy)? {
-        let pair = string_array(Some(value))?;
-        if pair.len() != 2 || !pair.iter().all(|target| components.contains_key(target)) {
-            return Err(ConfigError::Policy);
-        }
-    }
-    Ok(())
-}
-
-fn string_map(
-    value: Option<&Value>,
-) -> Result<std::collections::BTreeMap<&str, Vec<&str>>, ConfigError> {
-    let Some(value) = value else {
-        return Ok(std::collections::BTreeMap::new());
-    };
+fn string_map(value: &Value) -> Result<BTreeMap<String, Vec<String>>, ConfigError> {
     value
         .as_object()
         .ok_or(ConfigError::Policy)?
         .iter()
-        .map(|(key, value)| Ok((key.as_str(), string_array(Some(value))?)))
+        .map(|(key, value)| Ok((key.clone(), string_array(value)?)))
         .collect()
 }
 
-fn string_array(value: Option<&Value>) -> Result<Vec<&str>, ConfigError> {
-    let Some(value) = value else {
-        return Ok(Vec::new());
-    };
+fn string_array(value: &Value) -> Result<Vec<String>, ConfigError> {
     value
         .as_array()
         .ok_or(ConfigError::Policy)?
         .iter()
-        .map(|value| value.as_str().ok_or(ConfigError::Policy))
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|value| !value.trim().is_empty())
+                .map(str::to_owned)
+                .ok_or(ConfigError::Policy)
+        })
         .collect()
 }
 
-enum Threshold {
-    PositiveInteger,
-    Interval(f64),
+fn positive_integer(field: &str, value: &Value) -> Result<i32, ConfigError> {
+    let number = int_json(value).or_else(|| value.as_str()?.parse().ok());
+    valid_threshold(field, number, |number| number >= 1, "an integer")
 }
 
-fn threshold(field: &str, value: &Value, kind: Threshold) -> Result<(), ConfigError> {
-    let (valid, expected) = match kind {
-        Threshold::PositiveInteger => (
-            int_json(value)
-                .or_else(|| value.as_str()?.parse().ok())
-                .map(|number| number >= 1),
-            "an integer",
-        ),
-        Threshold::Interval(maximum) => (
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.parse().ok())
-                .map(|number| (0.0..=maximum).contains(&number)),
-            "a number",
-        ),
-    };
-    match valid {
-        Some(true) => Ok(()),
-        Some(false) => Err(ConfigError::Threshold),
-        None => Err(shape(format!("Setting '{field}' must be {expected}."))),
+fn interval(field: &str, value: &Value, maximum: f64) -> Result<f64, ConfigError> {
+    let number = value.as_f64().or_else(|| value.as_str()?.parse().ok());
+    valid_threshold(
+        field,
+        number,
+        |number| (0.0..=maximum).contains(&number),
+        "a number",
+    )
+}
+
+fn valid_threshold<T: Copy>(
+    field: &str,
+    number: Option<T>,
+    valid: impl FnOnce(T) -> bool,
+    expected: &str,
+) -> Result<T, ConfigError> {
+    let number = number.ok_or_else(|| shape(format!("Setting '{field}' must be {expected}.")))?;
+    if !valid(number) {
+        return Err(ConfigError::Threshold);
     }
+    Ok(number)
 }
 
-fn hotspots(value: &Value) -> Result<(), ConfigError> {
+fn hotspots(value: &Value) -> Result<HotspotThresholds, ConfigError> {
     if !value.is_object() {
         return Err(shape("Setting 'hotspots' must be an object."));
     }
+    let mut hotspots = HotspotThresholds::default();
     for (field, value) in object(value)? {
-        let (key, defaults) = match field.as_str() {
-            "editcommits" => ("hotspots.editCommits", (10, 30)),
-            "constructorparameters" => ("hotspots.constructorParameters", (7, 10)),
-            "classlines" => ("hotspots.classLines", (400, 800)),
+        let (key, range) = match field.as_str() {
+            "editcommits" => ("hotspots.editCommits", &mut hotspots.edit_commits),
+            "constructorparameters" => (
+                "hotspots.constructorParameters",
+                &mut hotspots.constructor_parameters,
+            ),
+            "classlines" => ("hotspots.classLines", &mut hotspots.class_lines),
             _ => return Err(unknown(&field)),
         };
-        bounds(key, &value, defaults)?;
+        bounds(key, &value, range)?;
     }
-    Ok(())
+    Ok(hotspots)
 }
 
-fn bounds(key: &str, value: &Value, (mut lower, mut upper): (i32, i32)) -> Result<(), ConfigError> {
+fn bounds(key: &str, value: &Value, range: &mut HotspotRange) -> Result<(), ConfigError> {
     for (field, value) in object(value)? {
-        let target = match field.as_str() {
-            "lower" => &mut lower,
-            "upper" => &mut upper,
+        let bound = match field.as_str() {
+            "lower" => &mut range.lower,
+            "upper" => &mut range.upper,
             _ => return Err(unknown(&field)),
         };
-        *target = int_json(&value)
+        *bound = int_json(&value)
             .filter(|number| *number >= 0)
             .ok_or_else(|| {
                 shape(format!(
@@ -207,7 +223,7 @@ fn bounds(key: &str, value: &Value, (mut lower, mut upper): (i32, i32)) -> Resul
                 ))
             })?;
     }
-    if upper <= lower {
+    if range.upper <= range.lower {
         return Err(shape(format!(
             "Setting '{key}.upper' must exceed '{key}.lower'."
         )));

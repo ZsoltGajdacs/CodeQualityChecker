@@ -54,7 +54,7 @@ fn is_utf16_or_utf32(bytes: &[u8]) -> bool {
         || bytes.starts_with(&[0, 0, 0xfe, 0xff])
 }
 
-fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     if let Some(data) = bytes.strip_prefix(&[0xff, 0xfe, 0, 0]) {
         return decode_utf32(data, u32::from_le_bytes);
     }

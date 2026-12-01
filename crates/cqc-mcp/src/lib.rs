@@ -1,20 +1,24 @@
 #![forbid(unsafe_code)]
 
+mod analysis_report;
+mod diagnostics;
 mod inspection;
+mod request;
+mod wire_report;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cqc_app::report::{PageRequest, ReportPage, ReportStore, Section};
-use cqc_app::{Discovery, DiscoveryControl, DiscoveryRequest, Scope};
+use cqc_app::report::{PageRequest, ReportArtifact, ReportPage, ReportStore, Section};
+use cqc_app::review::{self, ReviewIo, ReviewKind};
+use cqc_app::{Discovery, DiscoveryControl, DiscoveryError};
+use request::{PageArguments, ReviewJob, ScanArguments, argument, review_arguments, review_kind};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler, ServiceExt};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 const TARGET: &str = "10 is the desired score.";
@@ -25,16 +29,14 @@ const TIMEOUT: &str =
 
 pub async fn serve_stdio(
     discovery: impl Discovery + Send + Sync + 'static,
+    review: impl ReviewIo,
     store: Arc<dyn ReportStore>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let tools = [
-        serde_json::from_str(include_str!("../contracts/inspect_project.json"))?,
-        serde_json::from_str(include_str!("../contracts/get_report_page.json"))?,
-    ];
-    let server = InspectionServer {
+    let server = QualityServer {
         discovery: Arc::new(discovery),
+        review: Arc::new(review),
         store,
-        tools,
+        tools: load_tools()?,
     };
     server
         .serve(rmcp::transport::stdio())
@@ -44,14 +46,28 @@ pub async fn serve_stdio(
     Ok(())
 }
 
-#[derive(Clone)]
-struct InspectionServer {
-    discovery: Arc<dyn Discovery + Send + Sync>,
-    store: Arc<dyn ReportStore>,
-    tools: [Tool; 2],
+fn load_tools() -> serde_json::Result<Vec<Tool>> {
+    let inspect: Tool = serde_json::from_str(include_str!("../contracts/inspect_project.json"))?;
+    let page = serde_json::from_str(include_str!("../contracts/get_report_page.json"))?;
+    let mut reviews: Vec<Tool> =
+        serde_json::from_str(include_str!("../contracts/review_tools.json"))?;
+    for tool in &mut reviews {
+        tool.output_schema.clone_from(&inspect.output_schema);
+    }
+    let mut tools = vec![inspect, page];
+    tools.append(&mut reviews);
+    Ok(tools)
 }
 
-impl ServerHandler for InspectionServer {
+#[derive(Clone)]
+struct QualityServer {
+    discovery: Arc<dyn Discovery + Send + Sync>,
+    store: Arc<dyn ReportStore>,
+    tools: Vec<Tool>,
+    review: Arc<dyn ReviewIo>,
+}
+
+impl ServerHandler for QualityServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
     }
@@ -61,7 +77,7 @@ impl ServerHandler for InspectionServer {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.tools.to_vec()))
+        Ok(ListToolsResult::with_all_items(self.tools.clone()))
     }
 
     async fn call_tool(
@@ -73,10 +89,10 @@ impl ServerHandler for InspectionServer {
             "inspect_project" => self.inspect(argument(request)?, context).await,
             "get_report_page" => self.page(argument(request)?).await,
             name => {
-                return Err(ErrorData::invalid_params(
-                    format!("Unknown tool {name}."),
-                    None,
-                ));
+                let kind = review_kind(name).ok_or_else(|| {
+                    ErrorData::invalid_params(format!("Unknown tool {name}."), None)
+                })?;
+                self.review(review_arguments(request, kind)?, context).await
             }
         };
         Ok(match response {
@@ -87,46 +103,49 @@ impl ServerHandler for InspectionServer {
     }
 }
 
-impl InspectionServer {
+impl QualityServer {
     async fn inspect(
         &self,
-        request: InspectArguments,
+        arguments: ScanArguments,
         context: RequestContext<RoleServer>,
     ) -> Result<(Value, String), String> {
-        let timeout = request.timeout_seconds.unwrap_or(300);
-        if !(1..=3600).contains(&timeout) {
-            return Err("Timeout must be between 1 and 3600 seconds.".into());
-        }
-        let scope_name = request.scope.as_deref().unwrap_or("repository");
-        let scope = match scope_name {
-            "repository" => Scope::Repository,
-            "changed" => Scope::Changed {
-                git_base: request.git_base,
-            },
-            "paths" => Scope::Paths(request.paths.unwrap_or_default()),
-            _ => return Err("Scope must be repository, paths, or changed.".into()),
-        };
-        let request = DiscoveryRequest {
-            root: request.project_root,
-            scope,
-            config_path: request.config_path,
-        };
         let discovery = self.discovery.clone();
-        let control = DiscoveryControl::with_timeout(Duration::from_secs(timeout));
-        let _cancel_on_exit = CancelDiscovery(control.clone());
-        let pending = tokio::task::spawn_blocking(move || {
-            discovery.discover_with_control(&request, &control)
-        });
-        let snapshot = tokio::select! {
-            result = tokio::time::timeout(Duration::from_secs(timeout), pending) => {
-                result.map_err(|_| TIMEOUT.to_string())?
-                    .map_err(|error| error.to_string())?
-                    .map_err(|error| error.to_string())?
-            }
-            _ = context.ct.cancelled() => return Err("Inspection cancelled.".into()),
-        };
+        let timeout = arguments.timeout_seconds;
+        let request = arguments.into_discovery()?;
+        let (report, summary) = run_with_deadline(timeout, context, move |control| {
+            let snapshot = discovery.discover_with_control(&request, &control)?;
+            Ok(inspection::project(snapshot, request.scope.as_str()))
+        })
+        .await?;
+        self.publish(report, summary).await
+    }
+
+    async fn review(
+        &self,
+        job: ReviewJob,
+        context: RequestContext<RoleServer>,
+    ) -> Result<(Value, String), String> {
+        let discovery = self.discovery.clone();
+        let backend = self.review.clone();
+        let (request, timeout) = job.into_request()?;
+        let (report, summary) = run_with_deadline(timeout, context, move |control| {
+            let result = review::review(discovery.as_ref(), backend.as_ref(), &request, &control)?;
+            let raw = wire_report::raw_report(&result);
+            Ok(analysis_report::project(
+                &raw,
+                result.kind != ReviewKind::Hotspots,
+            ))
+        })
+        .await?;
+        self.publish(report, summary).await
+    }
+
+    async fn publish(
+        &self,
+        report: ReportArtifact,
+        mut summary: Value,
+    ) -> Result<(Value, String), String> {
         let store = self.store.clone();
-        let (report, mut summary) = inspection::project(snapshot, scope_name);
         let receipt = tokio::task::spawn_blocking(move || store.publish(report))
             .await
             .map_err(|error| error.to_string())??;
@@ -166,6 +185,29 @@ impl InspectionServer {
     }
 }
 
+async fn run_with_deadline<T: Send + 'static>(
+    timeout: Option<i64>,
+    context: RequestContext<RoleServer>,
+    operation: impl FnOnce(DiscoveryControl) -> Result<T, DiscoveryError> + Send + 'static,
+) -> Result<T, String> {
+    let timeout = timeout.unwrap_or(300);
+    if !(1..=3600).contains(&timeout) {
+        return Err("Timeout must be between 1 and 3600 seconds.".into());
+    }
+    let duration = Duration::from_secs(timeout as u64);
+    let control = DiscoveryControl::with_timeout(duration);
+    let _cancel_on_exit = CancelDiscovery(control.clone());
+    let pending = tokio::task::spawn_blocking(move || operation(control));
+    tokio::select! {
+        result = tokio::time::timeout(duration, pending) => {
+            result.map_err(|_| TIMEOUT.to_string())?
+                .map_err(|error| error.to_string())?
+                .map_err(|error| error.to_string())
+        }
+        _ = context.ct.cancelled() => Err("Analysis cancelled.".into()),
+    }
+}
+
 struct CancelDiscovery(DiscoveryControl);
 
 impl Drop for CancelDiscovery {
@@ -193,15 +235,6 @@ fn page_json(request: &PageRequest, result: ReportPage) -> Result<Value, String>
     }))
 }
 
-fn argument<T: for<'de> Deserialize<'de>>(params: CallToolRequestParams) -> Result<T, ErrorData> {
-    let request = params
-        .arguments
-        .and_then(|mut args| args.remove("request"))
-        .ok_or_else(|| ErrorData::invalid_params("The request argument is required.", None))?;
-    serde_json::from_value(request)
-        .map_err(|error| ErrorData::invalid_params(error.to_string(), None))
-}
-
 fn bounded_result(value: Value, text: String) -> CallToolResult {
     let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
     result.structured_content = Some(value);
@@ -220,27 +253,4 @@ fn shortened(mut message: String) -> String {
         message.push_str(" [message shortened]");
     }
     message
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct InspectArguments {
-    project_root: PathBuf,
-    scope: Option<String>,
-    paths: Option<Vec<PathBuf>>,
-    git_base: Option<String>,
-    config_path: Option<PathBuf>,
-    timeout_seconds: Option<u64>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PageArguments {
-    report_id: String,
-    section: String,
-    diagnostic_code: Option<String>,
-    family: Option<String>,
-    entity_id: Option<String>,
-    cursor: Option<String>,
-    limit: Option<i64>,
 }

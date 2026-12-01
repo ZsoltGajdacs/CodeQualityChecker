@@ -1,6 +1,6 @@
 # Architecture and language extension contract
 
-The MCP host is .NET 10 with the official MCP C# SDK. `Cqc.Core` owns discovery, scope selection, normalized evidence, execution orchestration, shared rules, and scoring. `Cqc.Server` owns schema-v3 MCP summaries, report storage, pagination, and byte budgets. `Cqc.CSharp` uses Roslyn. `Cqc.Java` and `Cqc.TypeScript` invoke separate JavaParser and TypeScript compiler workers through private JSON protocols. Each adapter owns its language behavior and any supported build or coverage integration. The .NET host launches its own executable in private `--csharp-worker` mode for Roslyn analysis, explicit C# build and reference collection, and coverage mapping. The optional standalone `cqc-csharp-worker` uses the same protocol. The existing macOS package contains the self-launching host.
+The Rust MCP host uses the official Rust MCP SDK. It owns discovery, scope selection, shared scoring, explicit execution orchestration, evidence publication, and schema-v3 report delivery. It starts Roslyn, JavaParser, and the TypeScript compiler on demand through private JSON worker protocols. The analyzers own language facts and build-specific metadata. Rust runs Maven and normalizes JaCoCo coverage. The Roslyn worker runs .NET builds and normalizes Coverlet coverage.
 
 The processing pipeline is:
 
@@ -21,9 +21,9 @@ The TypeScript adapter emits one source-module entity per authored `.ts` or `.ts
 
 The analysis policy enables Sonar only for execution-enabled aggregate and fixed-scope reviews. C# and TypeScript collect local Sonar findings using the same compilation context as structural analysis. Core filters violations to review scope and publishes a findings-only family. The final snapshot verification covers computations from both analysis paths.
 
-## Rust migration
+## Rust workspace boundaries
 
-The Rust workspace uses ports and adapters with a functional core. The first Rust executable serves `inspect_project` and `get_report_page`. The current release still uses the .NET host for the full MCP tool set.
+The workspace uses ports and adapters with a functional core.
 
 | Crate | Responsibility | Allowed workspace dependencies |
 | --- | --- | --- |
@@ -35,15 +35,14 @@ The Rust workspace uses ports and adapters with a functional core. The first Rus
 
 `cqc-domain` uses `no_std` and `alloc` and forbids unsafe code. It takes facts and other inputs explicitly. It has no Cargo dependencies. Tests in `cqc-architecture` check workspace membership and manifest edges, including optional and target-specific entries. They also check domain source and targets for explicit standard-library imports, external source inclusion, symlinks, and build scripts. Run `cargo test --workspace --locked` from the repository root. Pull requests and the release workflow run the same command.
 
-The differential MCP harness compares tool schemas, structured results, indexed pages, and reconstructed raw reports on shared public fixtures. The default compares the entire source-only tool set. Build the first Rust slice with `cargo build --locked -p cqc`, then compare it using:
+The differential harness compares all public MCP tools against the .NET reference using the same fixture trees. It checks schemas, structured results, indexed pages, and reconstructed raw reports. The evidence harness also runs real Maven and .NET builds, compares normalized evidence archives, verifies cached reads in both directions, and checks that source edits invalidate scoring evidence.
 
 ```sh
-candidate=$(mktemp -d)
-cp target/debug/cqc "$candidate/"
-ln -s "$PWD/dist/cqc-osx-arm64/node-runtime" "$candidate/node-runtime"
-ln -s "$PWD/dist/cqc-osx-arm64/typescript-worker" "$candidate/typescript-worker"
-python3 scripts/parity-mcp.py dist/cqc-osx-arm64 "$candidate" --inspection-slice
+python3 scripts/parity-mcp.py "$reference_package" "$rust_package"
+python3 scripts/parity-evidence.py "$reference_package" "$rust_package"
 ```
+
+The .NET host remains available as a reference build while verification covers the Rust release. [Distribution build instructions](distribution.md)
 
 ## MCP report delivery
 
@@ -55,7 +54,7 @@ The complete serialized tool result, including escaping and text, is limited to 
 
 ## Add a language module
 
-Implement `ILanguageAnalyzer` with `Language` and `AnalyzeAsync(ProjectSnapshot, CancellationToken)`, plus `ILanguageDiscovery.Definition`. The module's `LanguageDefinition` declares source extensions, manifest patterns, generated-file suffixes, manifest interpretation, optional build-input patterns, and `BuildTools` prerequisite names. Register the analyzer in the host; discovery and prerequisite inspection consume its definition without adding language-specific source/manifest/tool switches to Core. Language modules ship with server releases; external plugin discovery and dynamic downloads are not supported.
+Declare source extensions, manifests, generated-file suffixes, build inputs, and prerequisites in the Rust discovery adapter. Add worker startup and fact normalization under `cqc-adapters` and dispatch the worker through the application review port. Language modules ship with server releases.
 
 An adapter returns `AnalysisFacts`:
 
@@ -68,9 +67,7 @@ An adapter returns `AnalysisFacts`:
 
 Keep language-specific parsing, symbol resolution, normalization, test-framework recognition, and coverage-name mapping in adapters. Keep score policy, graph traversal, clone grouping, helper accounting, and reporting in shared engines. Do not execute project tools from source-only adapter paths.
 
-Implement the optional `ILanguageExecution` integration for explicitly authorized builds. `ExecuteAsync(ProjectSnapshot, runDirectory, CancellationToken)` builds in the snapshot root and returns `LanguageBuildResult` containing the language, staged manifest name, report paths, and tool versions. `ReadCoverage(LanguageBuildResult, IEnumerable<MethodFact>)` converts native reports into exact normalized `MethodCoverage` counters. `BuildExecutor` dispatches drivers and owns the run directory. Each module owns build commands, reference collection, report interpretation, and ambiguity handling. `AnalysisService` analyzes the staged manifests and publishes through `EvidenceStore` after verifying the source fingerprint. A new language does not add another language switch to the shared rule engines or MCP tools.
-
-Set `LanguageDefinition.ParticipatesInExecution` to false for analysis-only languages. Those modules remain visible during inspection and mixed-language analysis. Discovery records source language ownership for scoped structural diagnostics. Adapters mark fatal worker diagnostics and supply any association between a syntax gap and a language-specific diagnostic.
+Add any supported build and coverage integration at the adapter boundary. The application opens one run directory and collects normalized `MethodCoverage` from the worker or the language-specific report reader. It checks the source fingerprint after execution and again before publication. Source-only review bypasses build tools and evidence loading.
 
 The Java worker reads one `ProjectSnapshot` JSON object from stdin and emits one `AnalysisFacts` object on stdout. Diagnostics belong in the returned facts or stderr. Enum/property naming follows the shared web JSON contract. `CQC_JAVA_WORKER` can override the worker JAR during development; installed packages use `java-worker.jar` beside the host and `runtime/bin/java` before host Java discovery.
 
@@ -94,4 +91,4 @@ For fixed source/build inputs, configuration, evidence, and tool versions, findi
 
 Adapters extract syntax measurements independently from semantic resolution and attach explicit evidence to facts. Core selects assessment evidence for the requested scope. Each family owns applicability, blockers, and metrics for that selection. Entity reporting renders and orders the resulting class and file scores. `GitHotspotHistory` collects local history before rule evaluation. The hotspot family owns its weighted score and uses the shared entity projection. `CoverageCollection` owns coverage provenance and report conversion. `EvidenceStore` publishes the staged coverage and reference manifests in a single atomic bundle. Static complexity shares complexity finding IDs with the combined assessment.
 
-The Maven metadata extension observes evaluated projects in explicitly authorized Maven builds. `JavaBuildRunner` owns invocation. `JavaContextCache` stages ordered manifests that identify the existing binaries by path and hash. The worker separates manifest validation, artifact loading, fallback discovery and conflict detection from parser-context setup. Symbol ownership is canonicalized against reachable module/source-set contexts; explicit qualified names remain available for component patterns. Source-only fallback never establishes verified semantic evidence.
+The Maven metadata extension observes evaluated projects in explicitly authorized Maven builds. The Rust Maven adapter owns invocation and stages ordered manifests that identify the existing binaries by path and hash. The worker separates manifest validation, artifact loading, fallback discovery and conflict detection from parser-context setup. Symbol ownership is canonicalized against reachable module/source-set contexts; explicit qualified names remain available for component patterns. Source-only fallback never establishes verified semantic evidence.

@@ -77,6 +77,8 @@ impl Scope {
 
 #[derive(Debug)]
 pub struct ProjectSnapshot {
+    pub quality_config: cqc_domain::QualityConfig,
+    pub configuration_fingerprint: String,
     pub root: PathBuf,
     pub files: Vec<String>,
     pub selected_files: Vec<String>,
@@ -174,3 +176,5 @@ impl std::error::Error for DiscoveryError {
         }
     }
 }
+
+pub mod review;

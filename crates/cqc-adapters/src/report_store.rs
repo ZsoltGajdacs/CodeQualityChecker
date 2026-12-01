@@ -4,7 +4,8 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::sync::{Mutex, MutexGuard};
 
 use cqc_app::report::{
-    InspectionReport, PageRequest, PublishedReport, ReportPage, ReportStore, Section,
+    PageRequest, PublishedReport, ReportArtifact, ReportKind, ReportPage, ReportStore, RowIndex,
+    Section,
 };
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -22,13 +23,13 @@ pub struct FileReportStore {
 }
 
 struct IndexedRow {
-    section: Section,
-    code: Option<&'static str>,
+    index: RowIndex,
     offset: u64,
     length: usize,
 }
 
 struct StoredReport {
+    kind: ReportKind,
     id: String,
     expires_at: OffsetDateTime,
     raw_bytes: usize,
@@ -87,7 +88,7 @@ impl FileReportStore {
 }
 
 impl ReportStore for FileReportStore {
-    fn publish(&self, report: InspectionReport) -> Result<PublishedReport, String> {
+    fn publish(&self, report: ReportArtifact) -> Result<PublishedReport, String> {
         let mut reports = self.active(OffsetDateTime::now_utc())?;
         let stored = StoredReport::stage(report)?;
         let published = PublishedReport {
@@ -116,7 +117,7 @@ impl ReportStore for FileReportStore {
             .ok_or(
                 "Report is unavailable, expired, or evicted; run inspection or analysis again.",
             )?;
-        request.validate_inspection()?;
+        request.validate(&report.kind)?;
         let position = self.position(request)?;
         let (mut page, next) = if request.section == Section::Raw {
             report.raw(position)?
@@ -131,7 +132,7 @@ impl ReportStore for FileReportStore {
 }
 
 impl StoredReport {
-    fn stage(report: InspectionReport) -> Result<Self, String> {
+    fn stage(report: ReportArtifact) -> Result<Self, String> {
         let mut id = [0; 16];
         getrandom::fill(&mut id).map_err(|error| error.to_string())?;
         let id = id.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -141,7 +142,11 @@ impl StoredReport {
             .rows
             .iter()
             .try_fold(raw_bytes, |total, row| {
-                total.checked_add(row.json.len() + core::mem::size_of::<IndexedRow>())
+                total.checked_add(
+                    row.json.len()
+                        + core::mem::size_of::<IndexedRow>()
+                        + row.index.retained_bytes(),
+                )
             })
             .filter(|&bytes| bytes <= MAX_REPORT_BYTES)
         else {
@@ -159,14 +164,14 @@ impl StoredReport {
             file.write_all(row.json.as_bytes())
                 .map_err(|error| error.to_string())?;
             rows.push(IndexedRow {
-                section: row.section,
-                code: row.diagnostic_code,
+                index: row.index,
                 offset,
                 length,
             });
             offset += length as u64;
         }
         Ok(Self {
+            kind: report.kind,
             id,
             expires_at: OffsetDateTime::now_utc() + time::Duration::hours(1),
             raw_bytes,
@@ -204,13 +209,7 @@ impl StoredReport {
         request: &PageRequest,
         position: usize,
     ) -> Result<(ReportPage, usize), String> {
-        let matching = self.rows.iter().filter(|row| {
-            row.section == request.section
-                && request
-                    .diagnostic_code
-                    .as_deref()
-                    .is_none_or(|code| row.code == Some(code))
-        });
+        let matching = self.rows.iter().filter(|row| row.index.matches(request));
         let total = matching.clone().count();
         if position > total {
             return Err("Cursor is outside the section.".into());
@@ -265,7 +264,8 @@ mod tests {
     fn expiry_removes_the_report_and_releases_its_file() {
         let store = FileReportStore::new().unwrap();
         store
-            .publish(InspectionReport {
+            .publish(ReportArtifact {
+                kind: ReportKind::Inspection,
                 raw_json: "{}".into(),
                 rows: Vec::new(),
             })

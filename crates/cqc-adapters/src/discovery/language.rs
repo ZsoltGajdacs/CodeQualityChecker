@@ -100,11 +100,7 @@ impl LanguageFiles {
     }
 
     pub(super) fn is_source(&self, file: &str) -> bool {
-        let extension = extension(file);
-        self.definition
-            .extensions
-            .iter()
-            .any(|value| extension.eq_ignore_ascii_case(value))
+        matches_source_extension(file, self.definition.extensions)
     }
 
     pub(super) fn has_generated_suffix(&self, file: &str) -> bool {
@@ -152,6 +148,20 @@ impl LanguageFiles {
             supported,
         })
     }
+}
+
+pub(crate) fn is_source(file: &str, language: Language) -> bool {
+    DEFINITIONS
+        .iter()
+        .find(|definition| definition.language == language)
+        .is_some_and(|definition| matches_source_extension(file, definition.extensions))
+}
+
+fn matches_source_extension(file: &str, extensions: &[&str]) -> bool {
+    let extension = extension(file);
+    extensions
+        .iter()
+        .any(|value| extension.eq_ignore_ascii_case(value))
 }
 
 pub(super) fn extension(path: &str) -> &str {
@@ -257,7 +267,7 @@ fn java_prerequisites(
     }
 }
 
-fn maven_roots<'a>(
+pub(crate) fn maven_roots<'a>(
     root: &Path,
     java: &[&'a ProjectModule],
     control: &DiscoveryControl,
@@ -323,15 +333,8 @@ fn maven_children(root: &Path, module: &ProjectModule) -> Result<Vec<String>, St
 
 fn check_maven(root: &Path, module: &ProjectModule) -> Option<Diagnostic> {
     let path = root.join(&module.path);
-    let wrapper_name = if cfg!(windows) { "mvnw.cmd" } else { "mvnw" };
-    let wrapper = path
-        .parent()?
-        .ancestors()
-        .take_while(|directory| directory.starts_with(root))
-        .map(|directory| directory.join(wrapper_name))
-        .find(|candidate| fs::symlink_metadata(candidate).is_ok());
     let language = Some(Language::Java);
-    if let Some(wrapper) = wrapper {
+    if let Some(wrapper) = maven_wrapper(root, &path) {
         if is_executable_wrapper(&wrapper) {
             return None;
         }
@@ -356,7 +359,17 @@ fn check_maven(root: &Path, module: &ProjectModule) -> Option<Diagnostic> {
     })
 }
 
-fn is_executable_wrapper(path: &Path) -> bool {
+pub(crate) fn maven_wrapper(root: &Path, manifest: &Path) -> Option<PathBuf> {
+    let wrapper_name = if cfg!(windows) { "mvnw.cmd" } else { "mvnw" };
+    manifest
+        .parent()?
+        .ancestors()
+        .take_while(|directory| directory.starts_with(root))
+        .map(|directory| directory.join(wrapper_name))
+        .find(|candidate| fs::symlink_metadata(candidate).is_ok())
+}
+
+pub(crate) fn is_executable_wrapper(path: &Path) -> bool {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return false;
     };
@@ -373,31 +386,5 @@ fn is_executable_wrapper(path: &Path) -> bool {
 }
 
 fn typescript_prerequisites(distribution: &Path) -> Result<(), &'static str> {
-    let packaged = distribution.join("typescript-worker");
-    let (worker, node) = if packaged.is_dir() {
-        (packaged, Some(distribution.join("node-runtime/bin/node")))
-    } else {
-        let worker = distribution.ancestors().map(|directory| directory.join("typescript-worker"))
-            .find(|candidate| candidate.join("worker.mjs").is_file())
-            .ok_or("Install the packaged TypeScript worker or restore its locked development dependencies.")?;
-        let executable = if cfg!(windows) { "node.exe" } else { "node" };
-        let node = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .filter(|path| path.is_absolute())
-            .map(|path| path.join(executable))
-            .find(|path| path.is_file());
-        (worker, node)
-    };
-    if !node.is_some_and(|node| node.is_file()) {
-        return Err("Install the packaged Node runtime or use Node 24 on PATH for development.");
-    }
-    if !worker.join("worker.mjs").is_file()
-        || !worker
-            .join("node_modules/typescript/lib/typescript.js")
-            .is_file()
-    {
-        return Err(
-            "Restore the TypeScript worker with npm ci --ignore-scripts in typescript-worker, or reinstall the package.",
-        );
-    }
-    Ok(())
+    crate::workers::typescript_command(distribution).map(drop)
 }
