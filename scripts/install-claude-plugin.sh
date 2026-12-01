@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+
+script_directory="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+exec "$script_directory/install-plugin.sh" claude "$@"

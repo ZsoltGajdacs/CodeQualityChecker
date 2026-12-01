@@ -1,0 +1,8 @@
+{
+  "name": "cqc",
+  "version": "0.3.0",
+  "description": "Review Java, C#, TypeScript, and React code with local CodeQualityChecker MCP checks.",
+  "author": {
+    "name": "CodeQualityChecker contributors"
+  }
+}

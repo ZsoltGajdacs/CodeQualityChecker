@@ -1,0 +1,12 @@
+**/bin/
+**/obj/
+**/target/
+.cqc/
+dist/
+/docs/verification/
+.DS_Store
+.serena/
+TestResults/
+node_modules/
+__pycache__/
+*.py[cod]
