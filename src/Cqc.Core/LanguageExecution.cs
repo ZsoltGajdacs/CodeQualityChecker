@@ -18,4 +18,11 @@ public interface ILanguageExecution
     MethodCoverage[] ReadCoverage(LanguageBuildResult build, IEnumerable<MethodFact> methods);
     MethodCoverage[] ReadCoverage(LanguageBuildResult build, IEnumerable<MethodFact> methods, ICollection<Diagnostic> diagnostics) =>
         ReadCoverage(build, methods);
+
+    Task<MethodCoverage[]> ReadCoverageAsync(LanguageBuildResult build, IEnumerable<MethodFact> methods,
+        ICollection<Diagnostic> diagnostics, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(ReadCoverage(build, methods, diagnostics));
+    }
 }

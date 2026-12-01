@@ -81,6 +81,11 @@ prepare_standalone_installer() {
         [[ -s "$staged_installer/$file" ]] || fail "Empty plugin installer file from $tag: $file"
     done
     chmod +x "$staged_installer/scripts/install-plugin.sh"
+    # Older tagged installers register marketplaces beneath their own directory.
+    if grep -Fq 'CQC_INSTALL_DIST' "$staged_installer/scripts/install-plugin.py"; then
+        installer_root="$staged_installer"
+        return
+    fi
     mkdir -p -- "$installers"
     mv "$staged_installer" "$installer_root"
 }
@@ -129,6 +134,7 @@ mkdir -p -- "$release_dir"
 staging="$release_dir/.installing"
 mkdir -- "$staging" || fail "Could not reserve $staging. Another installer may be running."
 trap cleanup EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -162,4 +168,4 @@ if [[ -d "$destination" ]]; then
     mv "$destination" "$staging/previous"
 fi
 mv "$staging/$package" "$destination"
-"$installer_root/scripts/install-plugin.sh" "$target" --mcp-dir "$destination"
+CQC_INSTALL_DIST="$root/dist" "$installer_root/scripts/install-plugin.sh" "$target" --mcp-dir "$destination"

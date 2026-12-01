@@ -2,7 +2,7 @@
 
 The fixed-scope tools use source and static project configuration for static complexity and duplication, and local Git history for change hotspots. They skip saved coverage and reference evidence in source-only mode. Duplicate findings can reference unchanged counterparts. In an uncommitted review, deduction-based checks apply to touched members and dependency findings retain each applicable touched reference. Test helpers and fixtures contribute context for touched tests. Assertion credit comes from the test body and its reachable helpers.
 
-When a fixed-scope review runs with `execute: true`, it runs all five families. Execution runs in the checkout and can modify it through project build or test code. Normal build outputs remain available for reuse, and CQC writes evidence to `.cqc/`. The supported integrations are Maven/JUnit 5 and SDK-style .NET/xUnit with VSTest.
+When a fixed-scope review runs with `execute: true`, it runs all five scoring families and applicable local SonarSource rules for C# and TypeScript/React. Execution runs in the checkout and can modify it through project build or test code. Normal build outputs remain available for reuse, and CQC writes evidence to `.cqc/`. The supported build and test integrations are Maven/JUnit 5 and SDK-style .NET/xUnit with VSTest. The bundled Sonar analyzers run offline. Their findings carry zero score deduction.
 
 ## Additional checks on request
 
@@ -27,6 +27,8 @@ Maven execution collects coverage from a module's own tests and from downstream 
 Inspection and check responses contain schema-v3 summaries in `structuredContent`, including the report ID, expiry, fingerprints, counts, family statuses, score distributions, and diagnostic code counts. Use `get_report_page` to retrieve the relevant details before making location-specific claims or applying changes.
 
 Call `get_report_page` with a nested request such as `{"reportId":"<id>","section":"findings","family":"code","limit":50}`. Available sections are `files`, `modules`, `entities`, `findings`, `diagnostics`, `metrics`, and inspection `prerequisites`. Use `family` and `entityId` only where applicable. Follow `nextCursor` until null for sections needed by the requested review, preserving the same filters. Pages default to 50 records and accept 1–200; the 512 KiB response budget can return fewer records. Entity lists show score/status and detail counts; fetch metrics separately when needed.
+
+When the summary contains `sonar`, retrieve that family's findings and any diagnostics. Include the analyzer's rule ID, severity, and location in the review. An incomplete Sonar family can still include findings from the rules that ran.
 
 A non-null cursor means more records exist. Source-only production entities expose `staticComplexity`. The code family exposes `staticComplexityScores`, `scoredFileCount`, and `unscoredFileCount` with `scores` omitted. Score distributions include class and file entities. Use the file counts when explaining how much selected production code was scored. Incomplete assessments expose blockers when available. Duplication can report verified matches while an incomplete language comparison pool prevents numeric scores.
 

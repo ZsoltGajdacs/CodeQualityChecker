@@ -120,7 +120,7 @@ public sealed class FixedScopeMcpTests
         var configPath = Path.Combine(workspace.Root, ".cqc", "config.json");
         Assert.False(File.Exists(configPath));
         var executed = await McpTests.Read(client, ChangesTool, new { projectRoot = workspace.Root, execute = true }, timeout.Token);
-        Assert.Equal(new[] { "code", "dependencies", "duplication", "hotspots", "tests" }, Families(executed, "families"));
+        Assert.Equal(new[] { "code", "dependencies", "duplication", "hotspots", "tests", "sonar" }, Families(executed, "families"));
         Assert.Equal(3, executed.GetProperty("fileCount").GetInt32());
         Assert.False(executed.TryGetProperty("analysisNote", out var note) && note.ValueKind == JsonValueKind.String);
         Assert.True(File.Exists(Path.Combine(workspace.Root, ".cqc", EvidenceBundle.FileName)));

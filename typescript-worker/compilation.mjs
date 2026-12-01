@@ -31,7 +31,7 @@ function compileProject(project, workspace) {
         const checker = program.getTypeChecker();
         const supplemental = options.noResolve ? [] :
             requireRoots(sources, visited, { checker, project, host, resolutionHost, authored });
-        if (!supplemental.length) return { sources, checker, hasAmbientModule: ambientModuleMatcher(checker) };
+        if (!supplemental.length) return { program, sources, checker, hasAmbientModule: ambientModuleMatcher(checker) };
         rootNames.push(...supplemental);
     }
 }

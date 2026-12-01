@@ -1,0 +1,286 @@
+{
+  "name": "inspect_project",
+  "description": "Detect Java, C#, and TypeScript modules, integrations and prerequisites without executing project code. 10 is the desired score.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "request": {
+        "type": "object",
+        "properties": {
+          "projectRoot": {
+            "type": "string"
+          },
+          "scope": {
+            "description": "Selection scope: repository (default) checks all source files; paths checks the supplied paths; changed without gitBase checks staged, unstaged, and untracked source files. Checks assess whole selected files using current working-tree content and repository context, so findings may reference unselected counterpart files.",
+            "type": "string"
+          },
+          "paths": {
+            "description": "Project-relative files or directories to select when scope is paths.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gitBase": {
+            "description": "Optional Git commit or branch to compare against when scope is changed. Omit for uncommitted changes only. An explicit base also includes untracked source files. Checks always read current working-tree content, including unstaged edits to staged files.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "execute": {
+            "type": "boolean"
+          },
+          "configPath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reportPath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeoutSeconds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "projectRoot"
+        ]
+      }
+    },
+    "required": [
+      "request"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "reportId": {
+        "type": "string"
+      },
+      "expiresAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "sourceFingerprint": {
+        "type": "string"
+      },
+      "configurationFingerprint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "scope": {
+        "type": "string"
+      },
+      "fileCount": {
+        "type": "integer"
+      },
+      "moduleCount": {
+        "type": "integer"
+      },
+      "families": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "family": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "entityCount": {
+              "type": "integer"
+            },
+            "findingCount": {
+              "type": "integer"
+            },
+            "entityStatusCounts": {
+              "description": "Counts of class and file entities. Source-only code summaries count static-complexity scores.",
+              "type": "object",
+              "properties": {
+                "scored": {
+                  "type": "integer"
+                },
+                "incomplete": {
+                  "type": "integer"
+                },
+                "notApplicable": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "scored",
+                "incomplete",
+                "notApplicable"
+              ]
+            },
+            "scores": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "score": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "count": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "score",
+                  "count"
+                ]
+              }
+            },
+            "staticComplexityScores": {
+              "type": "array",
+              "items": {
+                "$ref": "#/properties/families/items/properties/scores/items"
+              }
+            },
+            "scoredFileCount": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "unscoredFileCount": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "family",
+            "status",
+            "entityCount",
+            "findingCount"
+          ]
+        }
+      },
+      "diagnostics": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "count": {
+              "type": "integer"
+            },
+            "selectedCount": {
+              "description": "Diagnostic records in selected files.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "contextCount": {
+              "description": "Diagnostic records in unselected repository files read for context.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "projectWideCount": {
+              "description": "Repository-wide diagnostic records. The unsupported_language group counts distinct extensions.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "extensions": {
+              "description": "Distinct unsupported extensions discovered across the repository.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "code",
+            "count"
+          ]
+        }
+      },
+      "remainingDiagnosticGroups": {
+        "type": "integer"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "hotspotHistory": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "head": {
+            "type": "string"
+          },
+          "fromUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "throughUtc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "head",
+          "fromUtc",
+          "throughUtc"
+        ]
+      },
+      "analysisNote": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "schemaVersion": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "reportId",
+      "expiresAt",
+      "sourceFingerprint",
+      "scope",
+      "fileCount",
+      "moduleCount",
+      "families",
+      "diagnostics",
+      "remainingDiagnosticGroups",
+      "kind"
+    ]
+  }
+}

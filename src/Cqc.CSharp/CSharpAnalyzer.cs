@@ -4,7 +4,7 @@ using Diagnostic = Cqc.Core.Diagnostic;
 
 namespace Cqc.CSharp;
 
-/// <summary>Reads source and cached metadata only. Never evaluates MSBuild or executes target code.</summary>
+/// <summary>Reads source and cached metadata and can run local rules against those compilations.</summary>
 public sealed class CSharpAnalyzer : ILanguageAnalyzer, ILanguageExecution, ILanguageDiscovery
 {
     public string Language => "csharp";
@@ -25,13 +25,15 @@ public sealed class CSharpAnalyzer : ILanguageAnalyzer, ILanguageExecution, ILan
         var diagnostics = projects.SelectMany(project => project.Diagnostics).Distinct().ToArray();
         var semanticComplete = diagnostics.Length == 0;
         var gaps = sources.SelectMany(source => SourceEvidence.Gaps(source, cancellationToken)).Distinct().ToArray();
+        var sonar = snapshot.RunSonar ? await CSharpSonar.AnalyzeAsync(projects, snapshot.SelectedFiles, cancellationToken) : null;
         return new(collector.Types.OrderBy(type => type.Location.File, StringComparer.Ordinal).ThenBy(type => type.Location.StartLine).ToArray(),
             collector.Methods.OrderBy(method => method.Location.File, StringComparer.Ordinal).ThenBy(method => method.Location.StartLine).ToArray(),
             InternalDependencies(collector), diagnostics, semanticComplete)
         {
             Contexts = projects.Select(project => project.Context).ToArray(),
             SyntaxGaps = gaps,
-            ClassDeclarations = collector.ClassDeclarations.ToArray()
+            ClassDeclarations = collector.ClassDeclarations.ToArray(),
+            Sonar = sonar
         };
     }
 

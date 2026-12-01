@@ -78,7 +78,7 @@ public sealed class AnalysisService
         using var artifacts = policy.Executes ? await BuildAsync(snapshot, diagnostics, token) : null;
         if (policy.Executes) await VerifyBuildSnapshot(request, config, snapshot, token);
         using var savedEvidence = await OpenSavedEvidenceAsync(snapshot, artifacts, diagnostics, token);
-        var analysisSnapshot = EvidenceForAnalysis(snapshot, artifacts, savedEvidence);
+        var analysisSnapshot = EvidenceForAnalysis(snapshot, artifacts, savedEvidence) with { RunSonar = policy.IncludesSonar };
         var facts = await factCollection.CollectAsync(analysisSnapshot, diagnostics, token);
         diagnostics.AddRange(StructuralDiagnostics.For(facts, snapshot));
         var coverage = await CollectCoverage(policy, new CoverageInput
@@ -92,6 +92,7 @@ public sealed class AnalysisService
             ConfigurationFingerprint = configFingerprint, Families = policy.Families, CancellationToken = token,
             ChangedCode = changedCode, HotspotEvidence = history
         });
+        if (facts.Sonar is { } sonar) results = [.. results, SonarFindings.For(sonar, snapshot, changedCode)];
         var verified = await VerifySnapshot(request, config, snapshot, token);
         await ChangedCodeScope.VerifyAsync(changedCode, verified, token);
         token.ThrowIfCancellationRequested();

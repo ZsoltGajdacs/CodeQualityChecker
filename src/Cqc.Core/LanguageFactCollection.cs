@@ -7,12 +7,21 @@ internal sealed class LanguageFactCollection(ILanguageAnalyzer[] adapters, Langu
     internal async Task<AnalysisFacts> CollectAsync(ProjectSnapshot snapshot, List<Diagnostic> diagnostics, CancellationToken token)
     {
         var languages = definitions.Where(definition => snapshot.Files.Any(definition.IsSource))
-            .Select(definition => definition.Language).ToHashSet(StringComparer.Ordinal);
+            .ToDictionary(definition => definition.Language, StringComparer.Ordinal);
         var results = new List<AnalysisFacts>();
-        foreach (var adapter in adapters.Where(adapter => languages.Contains(adapter.Language)))
-            results.Add(await AnalyzeAsync(adapter, snapshot, diagnostics, token));
+        foreach (var adapter in adapters.Where(adapter => languages.ContainsKey(adapter.Language)))
+        {
+            var definition = languages[adapter.Language];
+            var runSonar = snapshot.RunSonar && definition.SupportsSonar && snapshot.SelectedFiles.Any(definition.IsSource);
+            var facts = await AnalyzeAsync(adapter, snapshot with { RunSonar = runSonar }, diagnostics, token);
+            results.Add(facts with { Sonar = runSonar ? facts.Sonar ?? MissingSonar(adapter.Language) : null });
+        }
         return Merge(results);
     }
+
+    private static SonarScan MissingSonar(string language) => new([], [
+        new("sonar.analysis_unavailable", "The language adapter did not produce Sonar findings or scan status.", Language: language)
+    ]);
 
     private static async Task<AnalysisFacts> AnalyzeAsync(ILanguageAnalyzer adapter, ProjectSnapshot snapshot,
         List<Diagnostic> diagnostics, CancellationToken token)
@@ -47,6 +56,7 @@ internal sealed class LanguageFactCollection(ILanguageAnalyzer[] adapters, Langu
         Contexts = results.SelectMany(result => result.Contexts).ToArray(),
         SyntaxGaps = results.SelectMany(result => result.SyntaxGaps).ToArray(),
         Executables = results.SelectMany(result => result.Executables).ToArray(),
-        ClassDeclarations = results.SelectMany(result => result.ClassDeclarations).ToArray()
+        ClassDeclarations = results.SelectMany(result => result.ClassDeclarations).ToArray(),
+        Sonar = SonarScan.Merge(results.Select(result => result.Sonar).OfType<SonarScan>().ToArray())
     };
 }

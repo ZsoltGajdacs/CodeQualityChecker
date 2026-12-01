@@ -9,13 +9,35 @@ import { collectStructure } from './structure.mjs';
 import { language, location } from './syntax.mjs';
 
 export function analyze(snapshot) {
+    return report(collect(snapshot));
+}
+
+export async function analyzeWithSonar(snapshot) {
+    const analysis = collect(snapshot);
+    const selected = new Set(snapshot.selectedFiles);
+    const files = analysis.facts.filter(fact => selected.has(fact.file));
+    let sonar;
+    try {
+        const { scanSonar } = await import('./sonar.mjs');
+        sonar = scanSonar(files, analysis.workspace);
+    } catch (error) {
+        sonar = { violations: [], diagnostics: [{ code: 'sonar.typescript_failed',
+            message: error instanceof Error ? error.message : String(error), language }] };
+    }
+    return report(analysis, sonar);
+}
+
+function collect(snapshot) {
     const schemaVersion = '2';
     if (snapshot.schemaVersion !== schemaVersion) throw new Error(`Expected snapshot schemaVersion ${schemaVersion}.`);
-    const { files, sourceOnly } = snapshot;
     const diagnostics = [];
-    const sorted = [...files].sort();
+    const sorted = [...snapshot.files].sort();
     const workspace = prepareWorkspace(snapshot, sorted, diagnostics);
     const facts = sorted.map(file => analyzeFile(file, workspace.absolute(file), workspace));
+    return { schemaVersion, workspace, facts, diagnostics, sourceOnly: snapshot.sourceOnly };
+}
+
+function report({ schemaVersion, workspace, facts, diagnostics, sourceOnly }, sonar) {
     const stable = workspace.host.isStable();
     if (!stable) diagnostics.push({ code: 'typescript.resolution_changed',
         message: 'TypeScript analysis inputs changed during collection. Run CQC again against stable inputs.', language });
@@ -30,7 +52,11 @@ export function analyze(snapshot) {
         executables: facts.flatMap(fact => fact.executables),
         classDeclarations: facts.flatMap(fact => fact.classDeclarations),
         semanticComplete: !sourceOnly && contexts.every(context => context.verified)
-            && types.every(type => type.evidence.dependencies)
+            && types.every(type => type.evidence.dependencies),
+        ...(sonar && { sonar: stable ? sonar : { violations: [], diagnostics: sonar.diagnostics.concat({
+            code: 'sonar.typescript_resolution_changed',
+            message: 'TypeScript analysis inputs changed during Sonar analysis. Run CQC again against stable inputs.', language
+        }) } })
     };
 }
 

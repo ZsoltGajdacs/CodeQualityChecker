@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 
+task_archive=true
+case "$#:${1:-}" in
+  0:) ;;
+  1:--directory-only) task_archive=false ;;
+  *) echo 'Usage: package-macos.sh [--directory-only]' >&2; exit 1 ;;
+esac
 task_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$task_root"
 if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
@@ -28,13 +34,22 @@ for relative, sha in expected.items():
         raise SystemExit(f'Runtime input {relative} does not match upstream.lock.json')
 PY
 
-task_destination="$task_root/dist/cqc-osx-arm64"
-if [[ -L "$task_root/dist" || -L "$task_destination" ]]; then
+task_host="${CQC_PACKAGE_HOST:-rust}"
+case "$task_host" in
+  dotnet|rust) ;;
+  *) echo 'CQC_PACKAGE_HOST must be dotnet or rust.' >&2; exit 1 ;;
+esac
+task_dist="$task_root/dist"
+if [[ "${CQC_PACKAGE_CANDIDATE:-0}" == 1 ]]; then
+  task_dist="$task_root/dist/$task_host-candidate"
+fi
+task_destination="$task_dist/cqc-osx-arm64"
+if [[ -L "$task_root/dist" || -L "$task_dist" || -L "$task_destination" ]]; then
   echo 'Refusing symlinked distribution paths.' >&2
   exit 1
 fi
-mkdir -p "$task_root/dist"
-task_scratch="$(mktemp -d "$task_root/dist/.cqc-package.XXXXXX")"
+mkdir -p "$task_dist"
+task_scratch="$(mktemp -d "$task_dist/.cqc-package.XXXXXX")"
 cleanup() {
   if [[ -d "$task_scratch/previous" && ! -e "$task_destination" ]]; then
     if ! mv "$task_scratch/previous" "$task_destination"; then
@@ -45,6 +60,7 @@ cleanup() {
   rm -rf "$task_scratch"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 task_output="$task_scratch/cqc-osx-arm64"
@@ -61,8 +77,22 @@ mvn -B -s "$task_scratch/settings.xml" -f maven-metadata/pom.xml clean package
 mvn -B -s "$task_scratch/settings.xml" -f java-worker/pom.xml clean package
 mvn -B -s "$task_scratch/settings.xml" -f java-worker/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.9.0:copy-dependencies \
   -DincludeScope=runtime -Dmdep.copyPom=true "-DoutputDirectory=$task_root/java-worker/target/dependency"
-(cd "$task_root/scripts" && dotnet publish "$task_root/src/Cqc.Server/Cqc.Server.csproj" \
-  -c Release -r osx-arm64 --self-contained true -o "$task_output" -p:PublishSingleFile=false)
+task_net_project=src/Cqc.Server
+task_net_binary=cqc
+task_net_output="$task_output"
+if [[ "$task_host" == rust ]]; then
+  cargo build --locked --release --target aarch64-apple-darwin -p cqc
+  cargo metadata --locked --format-version 1 --filter-platform aarch64-apple-darwin > "$task_scratch/cargo-metadata.json"
+  cp target/aarch64-apple-darwin/release/cqc "$task_output/cqc"
+  python3 scripts/stage-rust-notices.py "$task_scratch/cargo-metadata.json" "$task_output"
+  task_net_project=src/Cqc.CSharp.Worker
+  task_net_binary=cqc-csharp-worker
+  task_net_output="$task_output/csharp-worker"
+fi
+task_net_project_file="$task_root/$task_net_project/$(basename "$task_net_project").csproj"
+(cd "$task_root/scripts" && dotnet publish "$task_net_project_file" \
+  -c Release -r osx-arm64 --self-contained true -o "$task_net_output" -p:PublishSingleFile=false)
+python3 scripts/stage-sonar-notices.py "$task_output" "$task_net_output"
 cp java-worker/target/java-worker.jar "$task_output/java-worker.jar"
 cp maven-metadata/target/maven-metadata.jar "$task_output/maven-metadata.jar"
 "$JAVA_HOME/bin/jlink" --module-path "$JAVA_HOME/jmods" \
@@ -70,12 +100,12 @@ cp maven-metadata/target/maven-metadata.jar "$task_output/maven-metadata.jar"
   --strip-debug --no-header-files --no-man-pages --output "$task_output/runtime"
 cp README.md THIRD_PARTY.md upstream.lock.json "$task_output/"
 cp -R docs "$task_output/docs"
-python3 - "$task_output" "$task_dotnet_sdk" <<'PY'
+python3 - "$task_output" "$task_dotnet_sdk" "$task_net_project" "$task_net_output/$task_net_binary.runtimeconfig.json" "$task_host" <<'PY'
 import hashlib, json, shutil, sys, zipfile
 from pathlib import Path
 output = Path(sys.argv[1])
-assets = json.loads(Path('src/Cqc.Server/obj/project.assets.json').read_text())
-runtime = json.loads((output / 'cqc.runtimeconfig.json').read_text())['runtimeOptions']
+assets = json.loads(Path(sys.argv[3], 'obj/project.assets.json').read_text())
+runtime = json.loads(Path(sys.argv[4]).read_text())['runtimeOptions']
 java_modules = next(line.split('=', 1)[1].strip('"').split() for line in (output / 'runtime/release').read_text().splitlines()
                     if line.startswith('MODULES='))
 locked_modules = json.loads(Path('upstream.lock.json').read_text())['analyzerRuntime']['modules']
@@ -126,6 +156,7 @@ manifest = {
     'schemaVersion': '1',
     'architecture': 'osx-arm64',
     'dotnetSdk': sys.argv[2],
+    'host': sys.argv[5],
     'javaRuntime': (output / 'runtime/release').read_text(),
     'nodeRuntime': json.loads(Path('upstream.lock.json').read_text())['nodeRuntime']['version'],
     'typescript': json.loads((output / 'typescript-worker/node_modules/typescript/package.json').read_text())['version'],
@@ -135,11 +166,17 @@ manifest = {
 (output / 'build-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 PY
 python3 scripts/smoke-package.py "$task_output"
-tar -czf "$task_scratch/cqc-osx-arm64.tar.gz" -C "$task_scratch" cqc-osx-arm64
+if "$task_archive"; then
+  tar -czf "$task_scratch/cqc-osx-arm64.tar.gz" -C "$task_scratch" cqc-osx-arm64
+fi
 if [[ -e "$task_destination" ]]; then
   mv "$task_destination" "$task_scratch/previous"
 fi
 mv "$task_output" "$task_destination"
-mv "$task_scratch/cqc-osx-arm64.tar.gz" "$task_root/dist/cqc-osx-arm64.tar.gz"
-(cd "$task_root/dist" && shasum -a 256 cqc-osx-arm64.tar.gz > cqc-osx-arm64.tar.gz.sha256)
-echo "Package verified: $task_root/dist/cqc-osx-arm64.tar.gz"
+if "$task_archive"; then
+  mv "$task_scratch/cqc-osx-arm64.tar.gz" "$task_dist/cqc-osx-arm64.tar.gz"
+  (cd "$task_dist" && shasum -a 256 cqc-osx-arm64.tar.gz > cqc-osx-arm64.tar.gz.sha256)
+  echo "Package verified: $task_dist/cqc-osx-arm64.tar.gz"
+else
+  echo "Package verified: $task_destination"
+fi

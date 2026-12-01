@@ -93,8 +93,10 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP"
           echo "JAVA_HOME=$RUNNER_TEMP/$JBR_SDK/Contents/Home" >> "$GITHUB_ENV"
 
-      - name: Build and smoke-test the Apple Silicon package
+      - name: Build and smoke-test the Rust Apple Silicon package
         if: steps.draft.outputs.build == 'true'
+        env:
+          CQC_PACKAGE_HOST: rust
         run: ./scripts/package-macos.sh
 
       - name: Publish release with executable archive and checksum
