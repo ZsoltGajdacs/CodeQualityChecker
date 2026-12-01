@@ -35,6 +35,12 @@ Outputs:
 - `dist/cqc-osx-arm64.tar.gz.sha256`: archive checksum.
 - `build-manifest.json` inside the directory: package file hashes and build/runtime versions.
 
+## Local acceptance
+
+Run `./scripts/verify-local.sh` from the checkout. It runs the workspace and architecture tests, builds and checks both packages, verifies MCP and execution parity, and exercises the installer and both plugins in disposable settings. It tests a temporary copy of the current working files, stops on the first failure, and removes the verification checkout, packages, and test files on exit.
+
+Along with the packaging prerequisites above, install the .NET 10 SDK pinned by the root `global.json` for the reference suite and C# execution fixtures. If .NET 10 and .NET 11 are installed in separate locations, keep .NET 11 on `PATH` and set `CQC_ACCEPTANCE_DOTNET10_ROOT` to the absolute directory containing the .NET 10 `dotnet` executable. Put both the Codex and Claude Code CLIs on `PATH` for the plugin checks.
+
 ## Reference build and rollback
 
 Build the previous .NET host in a separate directory for differential verification:

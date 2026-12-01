@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -151,10 +152,10 @@ class InstallerTests(unittest.TestCase):
                 server = json.loads(configuration.read_text())['mcpServers']['cqc']
                 self.assertEqual(server['command'], str(expected))
 
-    def install_release(self, selection):
+    def install_release(self, selection, timeout=30):
         return subprocess.run([self.repository / 'install.sh'],
                               input=selection, cwd=self.directory, env=self.environment,
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, timeout=timeout)
 
     def prepare_release(self):
         shutil.copy2(ROOT / 'install.sh', self.repository)
@@ -168,6 +169,24 @@ class InstallerTests(unittest.TestCase):
         checksum = archive.with_suffix('.gz.sha256')
         checksum.write_text(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n')
         return checksum
+
+    @unittest.skipUnless(os.environ.get('CQC_TEST_RELEASE_DIR'), 'requires a built release archive')
+    def test_release_archive_starts_after_installing_both_plugins(self):
+        self.prepare_release()
+        release = Path(os.environ['CQC_TEST_RELEASE_DIR'])
+        for asset in ('cqc-osx-arm64.tar.gz', 'cqc-osx-arm64.tar.gz.sha256'):
+            shutil.copyfile(release / asset, self.directory / asset)
+        self.assert_success(self.install_release('3\n2,1\n', timeout=180))
+        for client in CLIENTS:
+            self.assertTrue(self.configs(client))
+
+        smoke = runpy.run_path(str(ROOT / 'scripts/smoke-package.py'))
+        runtime = self.repository / 'dist/release/cqc-osx-arm64'
+        session = smoke['McpSession'](runtime)
+        try:
+            smoke['initialize'](session)
+        finally:
+            session.close()
 
     def install_from_readme(self):
         home = self.directory / 'standalone home'

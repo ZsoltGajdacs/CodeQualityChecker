@@ -105,20 +105,13 @@ Restart the client after removal. These commands do not remove the separately ex
 
 ## Verify
 
-```sh
-python3 scripts/test-package-plugins.py
-python3 scripts/test-install-plugin.py
-python3 scripts/smoke-plugins.py dist/cqc-plugins
-claude plugin validate --strict dist/cqc-plugins/claude/plugins/cqc
-claude plugin validate --strict dist/cqc-plugins/claude
-python3 scripts/verify-plugin-clients.py dist/cqc-plugins
-```
+Run `./scripts/verify-local.sh` to build the package and run the installer and plugin checks in order. [Local acceptance prerequisites](distribution.md#local-acceptance)
 
 The packaging tests verify path handling and output protection. The MCP smoke test starts the real server using both generated configurations, discovers nine tools, and exercises Java, C#, and TypeScript/React fixtures. It checks raw pages, bounded messages, hotspot scores, missing Java/C# coverage, resolved TypeScript dependencies, unsupported source handling, and unchanged fixture bytes. It also compares the generated skill with its canonical source.
 
 The installer tests exercise the public entrypoints in a disposable checkout with build/client command stand-ins and the real package generator. They verify default build order, the configured MCP path, prebuilt overrides, refresh, and failures before settings changes. Client refresh commands run from a neutral temporary directory. Claude user marketplace declarations are checked in user settings, since its cached marketplace inventory can also contain project registrations.
 
-The client verifier uses temporary `CODEX_HOME` and `CLAUDE_CONFIG_DIR` directories, without copying credentials or calling a model. It checks persistent local installation and component discovery, plus all eight live MCP tools in Codex through its app-server protocol. Claude's inventory check is supplemented by the independent real-MCP smoke check. Run it from a context that permits local server processes: this machine's restricted execution sandbox stalled the bundled .NET server before MCP initialization; the same checks passed outside that sandbox.
+The client verifier uses temporary `CODEX_HOME` and `CLAUDE_CONFIG_DIR` directories, without copying credentials or calling a model. It checks persistent local installation and component discovery, plus all nine live MCP tools in Codex through its app-server protocol. Claude's inventory check is supplemented by the independent real-MCP smoke check. Run it from a context that permits local server processes.
 
 For a missing server, restore the original complete extracted installation or regenerate with a valid path. A successful manifest check alone does not prove the server can start. Public-directory warnings about listing assets are separate from strict local plugin validation; public submission is deferred.
 
