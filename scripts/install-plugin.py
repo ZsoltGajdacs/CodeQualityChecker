@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Build and install CQC for Claude Code, Codex, or both."""
 import argparse
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -25,27 +28,45 @@ def read_json(path):
         return json.load(source)
 
 
-def generate(mcp_directory, packaging):
-    executable = packaging['executable_path'](str(mcp_directory / 'cqc'))
-    distribution = REPOSITORY / 'dist'
-    packaging['reject_symlinks'](distribution)
-    distribution.mkdir(exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix='cqc-plugin-install.', dir=distribution))
-    validated = packaging['output_path'](str(output), executable)
-    packaging['package'](executable, validated)
-    print(f'Generated plugin packages: {output}', flush=True)
-    return output
-
-
-def prepare(arguments, packaging):
-    if arguments.packages_root is not None:
-        return arguments.packages_root.resolve(strict=True)
+def build_or_locate(arguments):
     if arguments.mcp_dir is None:
-        run(['bash', REPOSITORY / 'scripts/package-macos.sh'])
-        mcp_directory = REPOSITORY / 'dist/cqc-osx-arm64'
-    else:
-        mcp_directory = arguments.mcp_dir.expanduser().absolute()
-    return generate(mcp_directory, packaging)
+        run(['bash', REPOSITORY / 'scripts/package-macos.sh', '--directory-only'])
+        return REPOSITORY / 'dist/cqc-osx-arm64'
+    return arguments.mcp_dir.expanduser().absolute()
+
+
+@contextmanager
+def installation_directory(distribution):
+    distribution.mkdir(parents=True, exist_ok=True)
+    # Lock the directory itself so there is no lock file to remove or race to reopen.
+    descriptor = os.open(distribution, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def install_generated(arguments, clients, packaging):
+    distribution = Path(os.environ.get('CQC_INSTALL_DIST', REPOSITORY / 'dist')).absolute()
+    managed = distribution / 'cqc-installed-plugins'
+    packaging['reject_symlinks'](managed)
+    with installation_directory(distribution):
+        executable = packaging['executable_path'](str(build_or_locate(arguments) / 'cqc'))
+        if managed.is_relative_to(executable.parent) or executable.parent.is_relative_to(managed):
+            raise ValueError('Plugin marketplaces must not overlap the CQC installation')
+        install_staged(managed, clients, packaging, executable)
+
+
+def install_staged(managed, clients, packaging, executable):
+    with tempfile.TemporaryDirectory(prefix='.cqc-plugin-install-', dir=managed.parent) as directory:
+        staged = Path(directory)
+        packaging['populate'](staged, executable)
+        marketplaces = validated_marketplaces(staged, clients, packaging)
+        for client in marketplaces:
+            validate_destination(managed / client)
+        for client, marketplace in marketplaces.items():
+            install(client, marketplace, managed / client)
 
 
 def validate_catalog(marketplace, client):
@@ -150,18 +171,73 @@ def installation_commands(client, marketplace):
     )
 
 
-def install(client, marketplace):
+@contextmanager
+def publish_marketplace(staged, destination):
+    if destination is None:
+        yield
+        return
+    backup = validate_destination(destination)
+    destination.parent.mkdir(exist_ok=True)
+    try:
+        if destination.exists():
+            destination.rename(backup)
+        staged.rename(destination)
+        yield
+    except BaseException:
+        restore_marketplace(staged, destination, backup)
+        raise
+    else:
+        if backup.exists():
+            shutil.rmtree(backup)
+
+
+def validate_destination(path):
+    if path.is_symlink():
+        raise ValueError(f'Symlinked marketplace paths are not supported: {path}')
+    if path.exists() and not path.is_dir():
+        raise ValueError(f'Expected a marketplace directory at {path}')
+    return available_backup(path)
+
+
+def available_backup(path):
+    backup = path.with_name(f'.{path.name}-previous')
+    if backup.exists() or backup.is_symlink():
+        raise ValueError(f'A previous marketplace needs recovery at {backup}')
+    return backup
+
+
+def restore_marketplace(staged, destination, backup):
+    if not staged.exists() and destination.exists():
+        destination.rename(staged)
+    if backup.exists():
+        backup.rename(destination)
+
+
+def install(client, marketplace, destination=None):
     with tempfile.TemporaryDirectory(prefix='cqc-plugin-client-') as cwd:
-        refresh_installation(client, marketplace, cwd)
+        refresh_installation(client, marketplace, destination, cwd)
+    print(f'CQC installed. Restart {client} to use it.', flush=True)
 
 
-def refresh_installation(client, marketplace, cwd):
+def refresh_installation(client, marketplace, destination, cwd):
     installed, registered = existing_registration(client, cwd)
-    remove_plugin, remove_marketplace, add_marketplace, add_plugin = installation_commands(client, marketplace)
-    for needed, command in ((installed, remove_plugin), (registered, remove_marketplace),
-                            (True, add_marketplace), (True, add_plugin)):
+    remove_plugin, remove_marketplace, add_marketplace, add_plugin = installation_commands(
+        client, destination or marketplace)
+    for needed, command in ((installed, remove_plugin), (registered, remove_marketplace)):
         if needed:
             run([client, 'plugin', *command], cwd=cwd)
+    with publish_marketplace(marketplace, destination):
+        run([client, 'plugin', *add_marketplace], cwd=cwd)
+    # The client now references the marketplace, including when plugin activation fails.
+    run([client, 'plugin', *add_plugin], cwd=cwd)
+
+
+def validated_marketplaces(root, clients, packaging):
+    return {client: validate_package(root, client, packaging) for client in clients}
+
+
+def interrupted(signum, _frame):
+    raise SystemExit(128 + signum)
 
 
 def parse_arguments():
@@ -178,19 +254,26 @@ def parse_arguments():
     return parser.parse_args()
 
 
+def install_requested(arguments, clients):
+    for client in clients:
+        if shutil.which(client) is None:
+            raise ValueError(f'{client} CLI was not found in PATH')
+    packaging = runpy.run_path(str(REPOSITORY / 'scripts/package-plugins.py'))
+    if arguments.packages_root is None:
+        install_generated(arguments, clients, packaging)
+        return
+    root = arguments.packages_root.resolve(strict=True)
+    for client, marketplace in validated_marketplaces(root, clients, packaging).items():
+        install(client, marketplace)
+
+
 def main():
     arguments = parse_arguments()
+    for interruption in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(interruption, interrupted)
     clients = ('claude', 'codex') if arguments.client == 'both' else (arguments.client,)
     try:
-        for client in clients:
-            if shutil.which(client) is None:
-                raise ValueError(f'{client} CLI was not found in PATH')
-        packaging = runpy.run_path(str(REPOSITORY / 'scripts/package-plugins.py'))
-        root = prepare(arguments, packaging)
-        marketplaces = {client: validate_package(root, client, packaging) for client in clients}
-        for client, marketplace in marketplaces.items():
-            install(client, marketplace)
-            print(f'CQC installed. Restart {client} to use it.', flush=True)
+        install_requested(arguments, clients)
     except (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.CalledProcessError) as error:
         print(f'Cannot install CQC plugin: {error}', file=sys.stderr)
         return 1

@@ -15,7 +15,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIENTS = ('claude', 'codex')
-FAKE_CLIENT = '''import json, os, sys
+FAKE_CLIENT = '''import json, os, signal, sys
 from pathlib import Path
 args = sys.argv[1:]
 root = Path(os.environ['CQC_TEST_ROOT'])
@@ -35,12 +35,15 @@ elif args == ['plugin', 'marketplace', 'list', '--json']:
     print(json.dumps({'marketplaces': entries} if Path(sys.argv[0]).name == 'codex' else entries))
 elif os.environ.get('CQC_TEST_PROJECT_CATALOG') and args[:3] == ['plugin', 'marketplace', 'remove']:
     sys.exit(29)
+elif os.environ.get('CQC_TEST_INTERRUPT') and args[:3] == ['plugin', 'marketplace', 'add']:
+    os.kill(os.getppid(), signal.SIGTERM)
 elif ' '.join(args).startswith(os.environ.get('CQC_TEST_CLIENT_FAIL', '\\0')):
     sys.exit(23)
 '''
 FAKE_BUILD = '''#!/bin/bash
 set -eu
 cd "$(dirname "$0")/.."
+[[ "$*" == --directory-only ]]
 echo '{"build":true}' >> "$CQC_TEST_LOG"
 if [[ "${CQC_TEST_BUILD_FAIL:-}" == 1 ]]; then exit 19; fi
 mkdir -p dist/cqc-osx-arm64
@@ -119,6 +122,11 @@ class InstallerTests(unittest.TestCase):
 
     def configs(self, client):
         return sorted((self.repository / 'dist').glob(f'**/{client}/plugins/cqc/.mcp.json'))
+
+    def assert_installer_scratch_removed(self, root=None):
+        root = root or self.repository
+        self.assertFalse(list((root / 'dist').rglob('.cqc-plugin-install-*')))
+        self.assertFalse((root / 'dist/release/.installing').exists())
 
     def assert_success(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -202,6 +210,8 @@ class InstallerTests(unittest.TestCase):
         result, installation = self.install_from_readme()
         self.assert_success(result)
         self.assertFalse((self.repository / 'dist').exists())
+        self.assertFalse((installation / 'installers').exists())
+        self.assert_installer_scratch_removed(installation)
         executable = installation / 'dist/release/cqc-osx-arm64/cqc'
         self.assertTrue(os.access(executable, os.X_OK))
         for client in CLIENTS:
@@ -226,7 +236,7 @@ class InstallerTests(unittest.TestCase):
         source = tagged_installer.read_text()
         tagged_installer.write_text(source.replace(
             "('check-project/SKILL.md', 'check-uncommitted/SKILL.md', 'review-report.md')",
-            "('cqc-review/SKILL.md',)"))
+            "('cqc-review/SKILL.md',)").replace('CQC_INSTALL_DIST', 'CQC_LEGACY_DIST'))
 
         for _ in range(2):
             self.clear_log()
@@ -263,15 +273,15 @@ class InstallerTests(unittest.TestCase):
                 self.write_executable(runtime / 'cqc', '#!/bin/sh\nexit 42\n')
                 obsolete = runtime / 'obsolete-worker'
                 obsolete.touch()
-                previous = {client: set(self.configs(client)) for client in clients}
                 self.assert_success(self.install_release(f'3\n{selection}\n'))
                 self.assertFalse(obsolete.exists())
                 self.assertEqual((runtime / 'cqc').read_text(), '#!/bin/sh\nexit 0\n')
                 self.assertEqual({entry['client'] for entry in self.operations()}, clients)
                 for client in clients:
-                    added, = set(self.configs(client)) - previous[client]
-                    server = json.loads(added.read_text())['mcpServers']['cqc']
+                    config, = self.configs(client)
+                    server = json.loads(config.read_text())['mcpServers']['cqc']
                     self.assertEqual(server['command'], str(runtime / 'cqc'))
+                self.assert_installer_scratch_removed()
 
     def test_release_bad_checksum_preserves_runtime_and_client_settings(self):
         checksum = self.prepare_release()
@@ -283,6 +293,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn('checksum', result.stderr)
         self.assertEqual(executable.read_text(), '#!/bin/sh\nexit 42\n')
         self.assertEqual(self.operations(), [])
+        self.assert_installer_scratch_removed()
 
     def test_release_empty_selection_cancels(self):
         self.prepare_release()
@@ -332,13 +343,13 @@ class InstallerTests(unittest.TestCase):
                     self.clear_log()
                     prebuilt = self.directory / name
                     self.write_executable(prebuilt / 'cqc', '#!/bin/sh\nexit 0\n')
-                    previous = set(self.configs(client))
                     self.assert_success(self.install(client, '--mcp-dir', prebuilt))
                     self.assertTrue(all('build' not in item for item in self.operations()))
-                    generated = set(self.configs(client)) - previous
-                    self.assertEqual(len(generated), 1)
-                    server = json.loads(generated.pop().read_text())['mcpServers']['cqc']
+                    config, = self.configs(client)
+                    self.assertEqual(config.parents[3].name, 'cqc-installed-plugins')
+                    server = json.loads(config.read_text())['mcpServers']['cqc']
                     self.assertEqual(server['command'], str(prebuilt / 'cqc'))
+                    self.assert_installer_scratch_removed()
 
     def test_invalid_arguments_do_not_build_or_invoke_client(self):
         for client in CLIENTS:
@@ -368,6 +379,31 @@ class InstallerTests(unittest.TestCase):
             with self.subTest(client=client):
                 calls = self.failed_install_calls(client)
                 self.assertTrue(calls and calls[-1][:3] == ['plugin', 'marketplace', 'add'], calls)
+                self.assertFalse(self.configs(client))
+                self.assert_installer_scratch_removed()
+
+    def test_failed_registration_restores_previous_marketplace(self):
+        self.assert_success(self.install('codex'))
+        config, = self.configs('codex')
+        original = config.read_bytes()
+        prebuilt = self.directory / 'replacement'
+        self.write_executable(prebuilt / 'cqc', '#!/bin/sh\nexit 0\n')
+        self.environment['CQC_TEST_CLIENT_FAIL'] = 'plugin marketplace add'
+        self.assertNotEqual(self.install('codex', '--mcp-dir', prebuilt).returncode, 0)
+        self.assertEqual(config.read_bytes(), original)
+        self.assertFalse((config.parents[3] / '.codex-previous').exists())
+        self.assert_installer_scratch_removed()
+
+    def test_interrupted_registration_cleans_staging_and_keeps_previous_marketplace(self):
+        self.assert_success(self.install('codex'))
+        config, = self.configs('codex')
+        original = config.read_bytes()
+        self.environment['CQC_TEST_INTERRUPT'] = '1'
+        result = self.install('codex')
+        self.assertEqual(result.returncode, 143, result.stdout + result.stderr)
+        self.assertEqual(config.read_bytes(), original)
+        self.assertFalse((config.parents[3] / '.codex-previous').exists())
+        self.assert_installer_scratch_removed()
 
     def test_installation_failure_is_reported(self):
         for client in CLIENTS:
@@ -375,6 +411,8 @@ class InstallerTests(unittest.TestCase):
                 self.environment['CQC_TEST_CLIENT_FAIL'] = (
                     f'plugin {"install" if client == "claude" else "add"}')
                 self.failed_install_calls(client)
+                self.assertEqual(len(self.configs(client)), 1)
+                self.assert_installer_scratch_removed()
 
     def test_refresh_removes_only_matching_plugin_and_catalog(self):
         (self.claude_config / 'settings.json').write_text(json.dumps({

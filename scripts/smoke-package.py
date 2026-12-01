@@ -40,8 +40,9 @@ class McpSession:
 
     @staticmethod
     def _read(stream, consume):
-        for line in stream:
-            consume(line)
+        with stream:
+            for line in stream:
+                consume(line)
 
     def request(self, method, params):
         self.sequence += 1

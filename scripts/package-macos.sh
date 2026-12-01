@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 
+task_archive=true
+case "$#:${1:-}" in
+  0:) ;;
+  1:--directory-only) task_archive=false ;;
+  *) echo 'Usage: package-macos.sh [--directory-only]' >&2; exit 1 ;;
+esac
 task_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$task_root"
 if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
@@ -54,6 +60,7 @@ cleanup() {
   rm -rf "$task_scratch"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 task_output="$task_scratch/cqc-osx-arm64"
@@ -159,11 +166,17 @@ manifest = {
 (output / 'build-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 PY
 python3 scripts/smoke-package.py "$task_output"
-tar -czf "$task_scratch/cqc-osx-arm64.tar.gz" -C "$task_scratch" cqc-osx-arm64
+if "$task_archive"; then
+  tar -czf "$task_scratch/cqc-osx-arm64.tar.gz" -C "$task_scratch" cqc-osx-arm64
+fi
 if [[ -e "$task_destination" ]]; then
   mv "$task_destination" "$task_scratch/previous"
 fi
 mv "$task_output" "$task_destination"
-mv "$task_scratch/cqc-osx-arm64.tar.gz" "$task_dist/cqc-osx-arm64.tar.gz"
-(cd "$task_dist" && shasum -a 256 cqc-osx-arm64.tar.gz > cqc-osx-arm64.tar.gz.sha256)
-echo "Package verified: $task_dist/cqc-osx-arm64.tar.gz"
+if "$task_archive"; then
+  mv "$task_scratch/cqc-osx-arm64.tar.gz" "$task_dist/cqc-osx-arm64.tar.gz"
+  (cd "$task_dist" && shasum -a 256 cqc-osx-arm64.tar.gz > cqc-osx-arm64.tar.gz.sha256)
+  echo "Package verified: $task_dist/cqc-osx-arm64.tar.gz"
+else
+  echo "Package verified: $task_destination"
+fi
