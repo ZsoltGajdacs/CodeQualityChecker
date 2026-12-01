@@ -45,6 +45,12 @@ Use Conventional Commits for new commits. Write the subject as `type(scope): sum
 
 For a squash merge, put the intended type and any breaking-change marker in the commit that lands on `master`. Use a Conventional Commit PR title when GitHub uses it as the squash subject. The release workflow starts at `v0.3.0` and then applies the highest bump among commits since the previous tag. It creates the tag and release automatically.
 
+## Rust architecture
+
+Keep domain logic in `cqc-domain` under `no_std` with `alloc`, use cases and ports in `cqc-app`, I/O implementations in `cqc-adapters`, and MCP transport in `cqc-mcp`. The `cqc` executable composes them. Follow the dependency table in [the architecture guide](docs/architecture.md). Run `cargo test --workspace --locked` as part of local verification to check the Cargo graph and the domain's source boundaries.
+
+Run `./scripts/verify-local.sh` for full local acceptance on Apple Silicon. See [the distribution guide](docs/distribution.md#local-acceptance) for the required toolchains.
+
 ## CodeScene
 
 After changing code, run `code_health_review` on the changed files. If Code Health drops, fix the issues, run the review again, and use `code_health_score` to confirm the result. Before finishing, run `pre_commit_code_health_safeguard` and only stop when it passes.

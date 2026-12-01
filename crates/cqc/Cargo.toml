@@ -1,0 +1,11 @@
+[package]
+name = "cqc"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+cqc-adapters = { path = "../cqc-adapters" }
+cqc-mcp = { path = "../cqc-mcp" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

@@ -19,6 +19,7 @@ public sealed class TypeScriptAnalyzer : ILanguageAnalyzer, ILanguageDiscovery
             "**/pnpm-lock.yaml", "**/pnpm-workspace.yaml", "**/yarn.lock", "**/bun.lock", "**/bun.lockb",
             "**/*.d.mts", "**/*.d.cts"],
         ParticipatesInExecution = false,
+        SupportsSonar = true,
         InspectManifest = (_, path) => new(LanguageName, path, "typescript-config", false),
         InspectPrerequisites = (_, _) => TypeScriptWorker.Prerequisites()
     };

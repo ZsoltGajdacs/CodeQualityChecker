@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from time import monotonic
 
 
 FIXED_REVIEW_TOOLS = {'check_code_quality', 'check_uncommitted_changes_quality'}
@@ -17,13 +18,16 @@ TYPESCRIPT_FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures/typescript'
 
 
 class McpSession:
-    def __init__(self, package, server=None):
-        environment = {key: value for key, value in os.environ.items()
-                       if not key.startswith(('JAVA_', 'JDK_', 'DOTNET_', 'NODE_', 'CQC_'))}
-        self.command_path = tempfile.TemporaryDirectory(prefix='cqc-smoke-path-')
-        (Path(self.command_path.name) / 'git').symlink_to('/usr/bin/git')
-        environment['PATH'] = self.command_path.name
-        environment['DOTNET_MULTILEVEL_LOOKUP'] = '0'
+    def __init__(self, package, server=None, *, environment=None, timeout=60):
+        self.command_path = None
+        self.timeout = timeout
+        if environment is None:
+            environment = {key: value for key, value in os.environ.items()
+                           if not key.startswith(('JAVA_', 'JDK_', 'DOTNET_', 'NODE_', 'CQC_'))}
+            self.command_path = tempfile.TemporaryDirectory(prefix='cqc-smoke-path-')
+            (Path(self.command_path.name) / 'git').symlink_to('/usr/bin/git')
+            environment['PATH'] = self.command_path.name
+            environment['DOTNET_MULTILEVEL_LOOKUP'] = '0'
         command = [server['command'], *server.get('args', [])] if server else [str(package / 'cqc')]
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -36,24 +40,32 @@ class McpSession:
 
     @staticmethod
     def _read(stream, consume):
-        for line in stream:
-            consume(line)
+        with stream:
+            for line in stream:
+                consume(line)
 
     def request(self, method, params):
         self.sequence += 1
         self.send({'jsonrpc': '2.0', 'id': self.sequence, 'method': method, 'params': params})
+        deadline = monotonic() + self.timeout
         while True:
-            try:
-                line = self.responses.get(timeout=60)
-                assert len(line.encode('utf-8')) < 1024 * 1024, 'MCP message exceeded 1 MiB'
-                result = json.loads(line)
-            except queue.Empty as error:
-                raise AssertionError('MCP response timed out: ' + ''.join(self.errors)) from error
+            result = self._receive(deadline)
             if result.get('id') != self.sequence:
                 continue
             if 'error' in result:
                 raise AssertionError(result['error'])
             return result['result']
+
+    def _receive(self, deadline):
+        try:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise queue.Empty
+            line = self.responses.get(timeout=remaining)
+        except queue.Empty as error:
+            raise AssertionError('MCP response timed out: ' + ''.join(self.errors)) from error
+        assert len(line.encode('utf-8')) < 1024 * 1024, 'MCP message exceeded 1 MiB'
+        return json.loads(line)
 
     def send(self, payload):
         self.process.stdin.write(json.dumps(payload) + '\n')
@@ -66,7 +78,8 @@ class McpSession:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
-        self.command_path.cleanup()
+        if self.command_path is not None:
+            self.command_path.cleanup()
 
 
 def digest_sources(root):
@@ -244,6 +257,29 @@ def verify_typescript_dependencies(dependencies):
                for finding in dependencies['findings']), dependencies
 
 
+def verify_sonar(session, root):
+    root.mkdir()
+    (root / 'Example.cs').write_text('public class Example { public bool Check(bool value) => value == true; }\n')
+    (root / 'example.tsx').write_text('export const same = (value: number) => value - value;\n')
+    (root / 'tsconfig.json').write_text('{"compilerOptions":{"strict":true,"jsx":"preserve"}}\n')
+    initialize_git(root)
+    summary = structured(session.request('tools/call', {'name': 'check_code_quality', 'arguments': {'request': {
+        'projectRoot': str(root), 'execute': True,
+    }}}))
+    family = next(item for item in summary['families'] if item['family'] == 'sonar')
+    raw = retrieve_full(session, summary)
+    findings = next(item['findings'] for item in raw['results'] if item['family'] == 'sonar')
+    assert family['findingCount'] == len(findings)
+    page = structured(session.request('tools/call', {'name': 'get_report_page', 'arguments': {'request': {
+        'reportId': summary['reportId'], 'section': 'findings', 'family': 'sonar',
+    }}}))
+    expected = {('S1125', 'Example.cs'), ('sonarjs/no-identical-expressions', 'example.tsx')}
+    for collection in (findings, page['items']):
+        actual = {(item['rule'], item['locations'][0]['file']) for item in collection
+                  if item['deduction'] == 0 and item['severity'] and item['locations'][0]['startLine'] == 1}
+        assert expected <= actual, collection
+
+
 def run(package):
     with tempfile.TemporaryDirectory(prefix='cqc-package-smoke-') as directory:
         root = Path(directory)
@@ -264,9 +300,10 @@ def run(package):
                 if tool['name'] == 'check_all':
                     verify_languages(result)
             assert digest_sources(root) == original, 'Analysis-only changed fixture files'
+            verify_sonar(session, root / 'sonar')
         finally:
             session.close()
-    print('PASS: nine packaged MCP tools, bounded reports, Java/C#/TypeScript without host runtimes.')
+    print('PASS: nine packaged MCP tools, bounded reports, and bundled Java, C#, TypeScript, and Sonar analysis.')
 
 
 if __name__ == '__main__':

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Cqc.Core;
 
 namespace Cqc.Server.Reporting;
@@ -33,7 +34,11 @@ internal sealed class ReportIndexWriter(Stream stream, JsonSerializerOptions opt
     {
         var findingEntities = family.Entities.SelectMany(entity => FindingIds(entity).Select(id => (id, entity.EntityId)))
             .ToLookup(entry => entry.id, entry => entry.EntityId, StringComparer.Ordinal);
-        foreach (var finding in family.Findings) await Add(new("findings", family.Family), finding.EntityIds.Concat(findingEntities[finding.Id]).Distinct(StringComparer.Ordinal).ToArray(), new { family = family.Family, finding.Id, finding.Rule, finding.Message, finding.Advice, finding.EntityIds, finding.Locations, finding.Deduction });
+        foreach (var finding in family.Findings)
+        {
+            var entities = finding.EntityIds.Concat(findingEntities[finding.Id]).Distinct(StringComparer.Ordinal).ToArray();
+            await Add(new("findings", family.Family), entities, new FindingPageItem(family.Family, finding));
+        }
         foreach (var entity in family.Entities)
         {
             await Add(new("entities", family.Family), [entity.EntityId], new EntityPageItem(family.Family, entity.EntityId,
@@ -70,3 +75,21 @@ internal sealed class ReportIndexWriter(Stream stream, JsonSerializerOptions opt
 
 internal sealed record EntityPageItem(string Family, string EntityId, string Kind, string File, string Status,
     double? Score, string[] Blockers, AssessmentResult? StaticComplexity, int FindingCount, int MetricCount);
+
+internal sealed class FindingPageItem(string family, Finding finding)
+{
+    public string Family => family;
+    public string Id => finding.Id;
+    public string Rule => finding.Rule;
+    public string Message => finding.Message;
+    public string Advice => finding.Advice;
+    public string[] EntityIds => finding.EntityIds;
+    public Location[] Locations => finding.Locations;
+    public int Deduction => finding.Deduction;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Severity => finding.Severity;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? StartColumn => finding.StartColumn;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? EndColumn => finding.EndColumn;
+}

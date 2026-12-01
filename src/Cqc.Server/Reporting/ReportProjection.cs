@@ -31,7 +31,7 @@ internal static class ReportProjection
         var staticOnly = sourceOnly && family.Family == "code";
         return new(family.Family, family.Status, family.Entities.Length, family.Findings.Length)
         {
-            Scores = staticOnly ? null : ScoreDistribution(family.Entities.Select(e => e.Score)),
+            Scores = staticOnly || family.Family == "sonar" ? null : ScoreDistribution(family.Entities.Select(e => e.Score)),
             EntityStatusCounts = StatusCounts(family.Entities, staticOnly),
             StaticComplexityScores = ScoreDistribution(family.Entities.Where(e => e.StaticComplexity is not null)
                 .Select(e => e.StaticComplexity!.Score)),

@@ -2,5 +2,18 @@
   <ItemGroup>
     <ProjectReference Include="../Cqc.Core/Cqc.Core.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
+    <PackageReference Include="SonarAnalyzer.CSharp" Version="[9.32.0.97167]" GeneratePathProperty="true"
+                      ExcludeAssets="all" PrivateAssets="all" />
   </ItemGroup>
+  <ItemGroup Condition="'$(PkgSonarAnalyzer_CSharp)' != ''">
+    <SonarAnalyzerAssembly Include="$(PkgSonarAnalyzer_CSharp)/analyzers/**/*.dll" />
+    <None Include="@(SonarAnalyzerAssembly)" Link="sonar-csharp/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- The SDK can collect analyzer DLLs even when NuGet excludes all package assets. -->
+  <Target Name="RemoveBundledSonarFromCompiler" AfterTargets="ResolveLockFileAnalyzers">
+    <ItemGroup>
+      <Analyzer Remove="@(SonarAnalyzerAssembly)" />
+    </ItemGroup>
+  </Target>
 </Project>
