@@ -10,7 +10,7 @@ from xml.etree import ElementTree
 LGPL = 'LGPL-3.0-only'
 
 
-def stage(output):
+def stage(output, worker):
     csharp, nuspec = csharp_package()
     sonarjs = output / 'typescript-worker/node_modules/eslint-plugin-sonarjs'
     package = json.loads((sonarjs / 'package.json').read_text())
@@ -18,7 +18,7 @@ def stage(output):
         raise SystemExit('The packaged SonarJS package.json must declare LGPL.')
     if (sonarjs / 'LICENSE').read_bytes() != Path('docs/licenses/LGPL-3.0.txt').read_bytes():
         raise SystemExit('The packaged SonarJS LICENSE must contain the LGPL terms.')
-    if not (output / 'sonar-csharp/SonarAnalyzer.CSharp.dll').is_file():
+    if not (worker / 'sonar-csharp/SonarAnalyzer.CSharp.dll').is_file():
         raise SystemExit('The package is missing the replaceable C# Sonar analyzer.')
 
     notices = output / 'legal/sonar'
@@ -42,4 +42,5 @@ def csharp_package():
 
 
 if __name__ == '__main__':
-    stage(Path(sys.argv[1]))
+    output = Path(sys.argv[1])
+    stage(output, Path(sys.argv[2]) if len(sys.argv) > 2 else output)

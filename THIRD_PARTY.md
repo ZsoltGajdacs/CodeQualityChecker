@@ -16,6 +16,7 @@ The 0BSD reference license states copyright © 2026 Robert C. Martin and permits
 | Component | License / notice source |
 | --- | --- |
 | Official Model Context Protocol C# SDK 2.3.1 | Apache-2.0; pinned source license and notices in `docs/licenses/` |
+| Rust host and Rust MCP SDK dependencies | License declarations and notices under `legal/rust/` |
 | .NET runtime, Microsoft.Extensions, Roslyn | MIT; runtime and NuGet notices |
 | JavaParser / symbol solver | Apache-2.0 or LGPL-3.0 dual license; use Apache-2.0 option |
 | Gson | Apache-2.0 |
@@ -31,6 +32,6 @@ The 0BSD reference license states copyright © 2026 Robert C. Martin and permits
 
 Distribution packages retain `runtime/legal/`, .NET runtime `LICENSE`/third-party notices under `legal/dotnet/`, and collected NuGet license declarations under `legal/nuget/`. The shaded Java worker retains its embedded Maven metadata/notices; dependency licenses are also recorded under `legal/java/` in the package. Do not remove legal files when redistributing.
 
-SonarSource analyzer notices are in `legal/sonar/` with the [GPLv3](docs/licenses/GPL-3.0.txt) and [LGPLv3](docs/licenses/LGPL-3.0.txt) texts in `docs/licenses/`. The corresponding-source links above are pinned to each distributed version. To use a compatible modified build, stop CQC and replace the separately shipped assemblies under `sonar-csharp/` or the ESLint plugin package under `typescript-worker/node_modules/eslint-plugin-sonarjs/`, then restart the server. Keep each analyzer's distribution files together. The SonarJS pin has matching LGPL terms in both its npm metadata and shipped `LICENSE`.
+SonarSource analyzer notices are in `legal/sonar/` with the [GPLv3](docs/licenses/GPL-3.0.txt) and [LGPLv3](docs/licenses/LGPL-3.0.txt) texts in `docs/licenses/`. The corresponding-source links above are pinned to each distributed version. To use a compatible modified build, stop CQC and replace the separately shipped assemblies under `csharp-worker/sonar-csharp/` or the ESLint plugin package under `typescript-worker/node_modules/eslint-plugin-sonarjs/`, then restart the server. Keep each analyzer's distribution files together. The SonarJS pin has matching LGPL terms in both its npm metadata and shipped `LICENSE`.
 
 CQC scores are its own transparent heuristic model and are not CodeScene's proprietary Code Health metric.

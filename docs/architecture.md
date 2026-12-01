@@ -42,7 +42,7 @@ python3 scripts/parity-mcp.py "$reference_package" "$rust_package"
 python3 scripts/parity-evidence.py "$reference_package" "$rust_package"
 ```
 
-The .NET host remains available as a reference build while verification covers the Rust release. [Distribution build instructions](distribution.md)
+The .NET host remains available as a reference build for behavioral compatibility and rollback verification. [Distribution build instructions](distribution.md)
 
 ## MCP report delivery
 
