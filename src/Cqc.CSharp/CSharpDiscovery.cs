@@ -10,7 +10,7 @@ internal static class CSharpDiscovery
         Language = "csharp", SourceExtensions = [".cs"], ManifestPatterns = ["*.csproj"],
         GeneratedSuffixes = [".g.cs", ".generated.cs", ".designer.cs"], InspectManifest = DescribeManifest,
         BuildInputPatterns = ["**/*.props", "**/*.targets", "**/global.json", "**/NuGet.Config", "**/nuget.config", "**/packages.lock.json"],
-        BuildTools = ["dotnet"]
+        BuildTools = ["dotnet"], SupportsSonar = true
     };
 
     private static ProjectModule DescribeManifest(string root, string path)

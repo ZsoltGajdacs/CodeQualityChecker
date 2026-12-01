@@ -244,6 +244,29 @@ def verify_typescript_dependencies(dependencies):
                for finding in dependencies['findings']), dependencies
 
 
+def verify_sonar(session, root):
+    root.mkdir()
+    (root / 'Example.cs').write_text('public class Example { public bool Check(bool value) => value == true; }\n')
+    (root / 'example.tsx').write_text('export const same = (value: number) => value - value;\n')
+    (root / 'tsconfig.json').write_text('{"compilerOptions":{"strict":true,"jsx":"preserve"}}\n')
+    initialize_git(root)
+    summary = structured(session.request('tools/call', {'name': 'check_code_quality', 'arguments': {'request': {
+        'projectRoot': str(root), 'execute': True,
+    }}}))
+    family = next(item for item in summary['families'] if item['family'] == 'sonar')
+    raw = retrieve_full(session, summary)
+    findings = next(item['findings'] for item in raw['results'] if item['family'] == 'sonar')
+    assert family['findingCount'] == len(findings)
+    page = structured(session.request('tools/call', {'name': 'get_report_page', 'arguments': {'request': {
+        'reportId': summary['reportId'], 'section': 'findings', 'family': 'sonar',
+    }}}))
+    expected = {('S1125', 'Example.cs'), ('sonarjs/no-identical-expressions', 'example.tsx')}
+    for collection in (findings, page['items']):
+        actual = {(item['rule'], item['locations'][0]['file']) for item in collection
+                  if item['deduction'] == 0 and item['severity'] and item['locations'][0]['startLine'] == 1}
+        assert expected <= actual, collection
+
+
 def run(package):
     with tempfile.TemporaryDirectory(prefix='cqc-package-smoke-') as directory:
         root = Path(directory)
@@ -264,9 +287,10 @@ def run(package):
                 if tool['name'] == 'check_all':
                     verify_languages(result)
             assert digest_sources(root) == original, 'Analysis-only changed fixture files'
+            verify_sonar(session, root / 'sonar')
         finally:
             session.close()
-    print('PASS: nine packaged MCP tools, bounded reports, Java/C#/TypeScript without host runtimes.')
+    print('PASS: nine packaged MCP tools, bounded reports, and bundled Java, C#, TypeScript, and Sonar analysis.')
 
 
 if __name__ == '__main__':

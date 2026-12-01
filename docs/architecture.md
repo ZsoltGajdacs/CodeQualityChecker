@@ -19,6 +19,8 @@ The C# adapter groups files by project and builds a Roslyn compilation for each 
 
 The TypeScript adapter emits one source-module entity per authored `.ts` or `.tsx` file for complexity, duplication, and dependencies. It also supplies authored class declarations for hotspot scoring. The worker supplies executable ranges and structural fingerprints for functions, components, hooks, class members, nested callbacks, and module-level code. Compiler resolution supplies module edges for imports and re-exports, including type-only imports and literal dynamic imports.
 
+The analysis policy enables Sonar only for execution-enabled aggregate and fixed-scope reviews. C# and TypeScript collect local Sonar findings using the same compilation context as structural analysis. Core filters violations to review scope and publishes a findings-only family. The final snapshot verification covers computations from both analysis paths.
+
 ## MCP report delivery
 
 Tool handlers delegate to focused components for typed report projections, storage/lifetime management, cursor pagination, and bounded serialization. These components remain in the server; analysis engines and language adapters do not depend on MCP contracts or pagination. Summary projection does not alter scores, findings, diagnostic messages, or original metric values.

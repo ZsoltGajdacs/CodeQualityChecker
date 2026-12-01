@@ -1,6 +1,6 @@
 # macOS arm64 distribution
 
-The distribution is a directory and tarball for `osx-arm64`. Keep the self-contained server, `java-worker.jar`, `maven-metadata.jar`, `typescript-worker/`, both runtime directories, and notices together. Source analysis uses the shipped .NET, Java, and Node runtimes. Explicit Java and C# execution uses the target project's toolchains.
+The distribution is a directory and tarball for `osx-arm64`. Keep the self-contained server, `java-worker.jar`, `maven-metadata.jar`, `sonar-csharp/`, `typescript-worker/`, both runtime directories, and notices together. The analysis uses the shipped .NET, Java, and Node runtimes. Java and C# builds and tests use the target project's toolchains.
 
 ## GitHub releases
 
@@ -25,7 +25,7 @@ export JAVA_HOME=/absolute/path/to/pinned/jbr-sdk/Contents/Home
 ./scripts/package-macos.sh
 ```
 
-The script builds the two workers and Maven metadata extension, publishes the server, gathers notices, and records runtime versions and file hashes. It downloads the official macOS arm64 Node archive and verifies its pinned SHA-256 before extracting the runtime. Set `CQC_NODE_ARCHIVE` to use a previously downloaded archive with the same checksum. The MCP smoke test runs with only Git on `PATH`, exercises Java, C#, and TypeScript, and checks React complexity, a resolved module cycle, bounded messages, raw pagination, and unchanged inputs.
+The script builds the two workers and Maven metadata extension, publishes the server, gathers notices, and records runtime versions and file hashes. It downloads the official macOS arm64 Node archive and verifies its pinned SHA-256 before extracting the runtime. Set `CQC_NODE_ARCHIVE` to use a previously downloaded archive with the same checksum. The MCP smoke test runs with only Git on `PATH`. It checks React complexity, a resolved module cycle, unchanged source-only inputs, and native C# and TypeScript Sonar findings in both paged and raw reports.
 
 Outputs:
 
@@ -40,4 +40,11 @@ For an independent rerun:
 python3 scripts/smoke-package.py dist/cqc-osx-arm64
 ```
 
-The package includes Java module legal notices, .NET runtime notices, NuGet license declarations/notices, Java dependency notices, upstream attribution, and documentation. Preserve them when redistributing. Packaging applies no Developer ID signature or notarization. Native Windows/Linux/Intel and remote HTTP distributions are deferred.
+Run the same test with network access blocked on macOS.
+
+```sh
+/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' \
+  python3 scripts/smoke-package.py dist/cqc-osx-arm64
+```
+
+The package includes Java and .NET runtime notices, dependency notices, upstream attribution, and documentation. See [Third-party attribution](../THIRD_PARTY.md) for the corresponding Sonar analyzer source and how to replace the bundled builds. Preserve these files when redistributing. Packaging applies no Developer ID signature or notarization. Native Windows/Linux/Intel and remote HTTP distributions are deferred.

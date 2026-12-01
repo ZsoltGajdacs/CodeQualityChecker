@@ -23,9 +23,14 @@ The 0BSD reference license states copyright © 2026 Robert C. Martin and permits
 | JavaParser transitives (Guava, Javassist and annotations) | Their embedded Maven/JAR license metadata and notices |
 | Node.js runtime | Bundled distribution license and third-party notices in `legal/node/LICENSE` |
 | TypeScript compiler | Apache-2.0 and third-party notices in `legal/typescript/` |
+| SonarAnalyzer.CSharp `9.32.0.97167` | LGPL-3.0-only. [NuGet artifact](https://www.nuget.org/packages/SonarAnalyzer.CSharp/9.32.0.97167) · [Corresponding source archive](https://github.com/SonarSource/sonar-dotnet/archive/refs/tags/9.32.0.97167.tar.gz) |
+| eslint-plugin-sonarjs `2.0.4` | LGPL-3.0-only. [npm artifact](https://www.npmjs.com/package/eslint-plugin-sonarjs/v/2.0.4) · [Corresponding source archive](https://github.com/SonarSource/SonarJS/archive/273825f98b35b29b409fbf4f89efce075c651d96.tar.gz) |
+| TypeScript lint runner and parser | ESLint and typescript-eslint use MIT. Their licenses and dependency notices remain in the packaged `typescript-worker/node_modules/` tree. |
 | JetBrains OpenJDK-derived runtime | GPL-2.0 with Classpath Exception and included per-module third-party notices |
 | xUnit, .NET test SDK, Coverlet | Development/explicit-execution dependencies; their package license declarations apply |
 
 Distribution packages retain `runtime/legal/`, .NET runtime `LICENSE`/third-party notices under `legal/dotnet/`, and collected NuGet license declarations under `legal/nuget/`. The shaded Java worker retains its embedded Maven metadata/notices; dependency licenses are also recorded under `legal/java/` in the package. Do not remove legal files when redistributing.
+
+SonarSource analyzer notices are in `legal/sonar/` with the [GPLv3](docs/licenses/GPL-3.0.txt) and [LGPLv3](docs/licenses/LGPL-3.0.txt) texts in `docs/licenses/`. The corresponding-source links above are pinned to each distributed version. To use a compatible modified build, stop CQC and replace the separately shipped assemblies under `sonar-csharp/` or the ESLint plugin package under `typescript-worker/node_modules/eslint-plugin-sonarjs/`, then restart the server. Keep each analyzer's distribution files together. The SonarJS pin has matching LGPL terms in both its npm metadata and shipped `LICENSE`.
 
 CQC scores are its own transparent heuristic model and are not CodeScene's proprietary Code Health metric.

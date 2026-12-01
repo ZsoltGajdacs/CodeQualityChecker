@@ -10,11 +10,11 @@ public sealed class QualityTools(AnalysisService service, ReportStore reports)
     [McpServerTool(Name = "inspect_project", UseStructuredContent = true, OutputSchemaType = typeof(ReportSummary)), Description("Detect Java, C#, and TypeScript modules, integrations and prerequisites without executing project code. 10 is the desired score.")]
     public Task<CallToolResult> InspectProject(AnalysisRequest request, CancellationToken cancellationToken) => McpReply.Invoke(async () => await reports.PublishAsync(await service.InspectAsync(request with { Execute = false }, cancellationToken), cancellationToken, request.Scope), cancellationToken);
 
-    [McpServerTool(Name = "check_code_quality", UseStructuredContent = true, OutputSchemaType = typeof(ReportSummary)), Description("Review the whole repository. Source-only by default, with static complexity, structural duplication, and Git-backed change hotspots. 10 is the desired score. execute=true permits project-controlled builds and tests in the checkout and evaluates all quality families.")]
+    [McpServerTool(Name = "check_code_quality", UseStructuredContent = true, OutputSchemaType = typeof(ReportSummary)), Description("Review the whole repository. Source-only by default, with static complexity, structural duplication, and Git-backed change hotspots. 10 is the desired score. execute=true permits project-controlled builds and tests in the checkout and adds local Sonar findings for C# and TypeScript.")]
     public Task<CallToolResult> CheckCodeQuality(QualityReviewRequest request, CancellationToken cancellationToken)
         => Review(request, "repository", cancellationToken);
 
-    [McpServerTool(Name = "check_uncommitted_changes_quality", UseStructuredContent = true, OutputSchemaType = typeof(ReportSummary)), Description("Score Git-touched methods and other source locations using current working-tree contents and repository context. Review new files in full. Source-only by default, with scored and unscored production file counts and diagnostics by scope. 10 is the desired score. execute=true permits project-controlled builds and tests in the checkout and evaluates all quality families.")]
+    [McpServerTool(Name = "check_uncommitted_changes_quality", UseStructuredContent = true, OutputSchemaType = typeof(ReportSummary)), Description("Score Git-touched methods and other source locations using current working-tree contents and repository context. Review new files in full. Source-only by default, with scored and unscored production file counts and diagnostics by scope. 10 is the desired score. execute=true permits project-controlled builds and tests in the checkout and adds local Sonar findings on touched C# and TypeScript lines.")]
     public Task<CallToolResult> CheckUncommittedChangesQuality(QualityReviewRequest request, CancellationToken cancellationToken)
         => Review(request, "changed", cancellationToken);
 
@@ -36,7 +36,7 @@ public sealed class QualityTools(AnalysisService service, ReportStore reports)
         McpReply.Invoke(async () => await reports.PublishAsync(
             await service.AnalyzeHotspotsAsync(request.ToAnalysisRequest(), cancellationToken), cancellationToken), cancellationToken);
 
-    [McpServerTool(Name = "check_all", UseStructuredContent = true, OutputSchemaType = typeof(ReportSummary)), Description("Run all five quality families with shared discovery and parsing. Scores are separate per family and file/class. 10 is the desired score. execute=true explicitly permits project builds/tests/restores in the checkout.")]
+    [McpServerTool(Name = "check_all", UseStructuredContent = true, OutputSchemaType = typeof(ReportSummary)), Description("Run all five scored quality families with shared discovery and parsing. Scores are separate per family and file/class. 10 is the desired score. execute=true permits project builds, tests and restores in the checkout and adds local Sonar findings for selected C# and TypeScript files.")]
     public Task<CallToolResult> CheckAll(AnalysisRequest request, CancellationToken cancellationToken) =>
         McpReply.Invoke(async () => await reports.PublishAsync(
             await service.AnalyzeAllAsync(request, cancellationToken), cancellationToken), cancellationToken);

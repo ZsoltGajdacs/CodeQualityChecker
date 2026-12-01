@@ -51,6 +51,8 @@ public sealed record AnalysisFacts(
     public SyntaxGap[] SyntaxGaps { get; init; } = [];
     public ExecutableFact[] Executables { get; init; } = [];
     public ClassDeclarationFact[] ClassDeclarations { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SonarScan? Sonar { get; init; }
 }
 public sealed record ProjectModule(string Language, string Path, string Integration, bool Supported);
 public sealed record ProjectSnapshot(
@@ -62,6 +64,9 @@ public sealed record ProjectSnapshot(
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SourceOnly { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RunSonar { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ReferenceEvidenceDirectory { get; init; }
@@ -99,7 +104,7 @@ public sealed record QualityConfig
     public string[] Exclude { get; init; } = [];
 }
 
-public sealed record Finding(string Id, string Rule, string Message, string Advice,
+public sealed partial record Finding(string Id, string Rule, string Message, string Advice,
     string[] EntityIds, Location[] Locations, int Deduction = 1);
 public sealed record EntityScore(string EntityId, string Kind, string File, string Status,
     double? Score, string[] FindingIds, SortedDictionary<string, double?> Metrics)
