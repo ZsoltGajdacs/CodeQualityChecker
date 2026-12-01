@@ -1,0 +1,102 @@
+{
+  "name": "get_report_page",
+  "description": "Retrieve immutable report details without rerunning analysis. Sections: files, modules, entities, findings, diagnostics, metrics, prerequisites, raw. Use diagnosticCode to filter diagnostics or prerequisites by exact code. Diagnostic pages show selected-file entries first. Follow nextCursor until null. Raw chunks reconstruct the full JSON report. Reports expire after 60 minutes and can be evicted. 10 is the desired score.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "request": {
+        "type": "object",
+        "properties": {
+          "reportId": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          },
+          "family": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entityId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "diagnosticCode": {
+            "description": "Exact code filter for diagnostics and inspection prerequisites.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reportId",
+          "section"
+        ]
+      }
+    },
+    "required": [
+      "request"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "reportId": {
+        "type": "string"
+      },
+      "section": {
+        "type": "string"
+      },
+      "total": {
+        "type": "integer"
+      },
+      "items": {
+        "type": "array",
+        "items": {}
+      },
+      "nextCursor": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "rawChunk": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "schemaVersion": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "reportId",
+      "section",
+      "total"
+    ]
+  }
+}

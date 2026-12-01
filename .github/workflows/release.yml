@@ -23,6 +23,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Check Rust architecture
+        run: cargo test --workspace --locked
+
       - name: Choose release tag
         id: version
         env:

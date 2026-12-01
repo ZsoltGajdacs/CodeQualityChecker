@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Compare two packaged CQC hosts over MCP stdio on shared public fixtures."""
+import argparse
+from contextlib import ExitStack
+from datetime import datetime
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures'
+CASES = ('mixed', 'csharp', 'java', 'typescript', 'maven-reactor', 'maven-generated')
+TOOLS = ('inspect_project', 'check_code_quality', 'check_uncommitted_changes_quality',
+         'check_test_quality', 'check_duplication', 'check_dependencies', 'check_hotspots', 'check_all')
+PAGE_TOOL = 'get_report_page'
+
+
+def load_package_smoke():
+    spec = importlib.util.spec_from_file_location('cqc_package_smoke', Path(__file__).with_name('smoke-package.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+SMOKE = load_package_smoke()
+
+
+def git(root, *arguments):
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
+    subprocess.run(['/usr/bin/git', '-c', 'user.name=CQC Tests', '-c', 'user.email=tests@example.invalid',
+                    '-c', 'commit.gpgsign=false', *arguments],
+                   cwd=root, env=env, check=True, capture_output=True)
+
+
+def copy_case(case, root):
+    origin = FIXTURES / case if case not in ('csharp', 'java') else FIXTURES / 'mixed' / case
+    ignored = shutil.ignore_patterns('bin', 'obj', 'target', 'node_modules', '.cqc', '.git')
+    shutil.copytree(origin, root, ignore=ignored)
+    if case == 'mixed':
+        shutil.copytree(FIXTURES / 'typescript', root / 'typescript', ignore=ignored)
+    git(root, 'init', '--quiet')
+    git(root, 'add', '-f', '.')
+    git(root, 'commit', '-qm', 'Public parity fixture')
+    if case == 'mixed':
+        change_mixed_checkout(root)
+
+
+def change_mixed_checkout(root):
+    cs_file = 'csharp/Quality.Sample/Calculator.cs'
+    java_file = 'java/src/main/java/demo/Calculator.java'
+    for relative_path in (cs_file, java_file):
+        source = root / relative_path
+        source.write_text(source.read_text(encoding='utf-8').replace('return value + 1;', 'return value + 2;'),
+                          encoding='utf-8')
+    git(root, 'add', cs_file)
+    (root / 'typescript/src/state/untracked.ts').write_text('export const twice = (n: number) => 2 * n;\n',
+                                                            encoding='utf-8')
+
+
+def fingerprint_checkout(root):
+    return {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).digest()
+            for path in root.rglob('*') if path.is_file() and '.git' not in path.relative_to(root).parts}
+
+
+def tool_catalog(session):
+    session.request('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
+                                   'clientInfo': {'name': 'cqc-mcp-parity', 'version': '1'}})
+    session.send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
+    tools = []
+    request = {}
+    seen = set()
+    while True:
+        page = session.request('tools/list', request)
+        tools.extend(page['tools'])
+        cursor = page.get('nextCursor')
+        if cursor is None:
+            return sorted(tools, key=lambda tool: tool['name'])
+        if cursor in seen:
+            raise AssertionError('tools/list returned a repeated cursor')
+        seen.add(cursor)
+        request = {'cursor': cursor}
+
+
+def compare_at(label, reference, candidate):
+    if isinstance(reference, dict) and isinstance(candidate, dict):
+        compare_fields(label, reference, candidate)
+    elif isinstance(reference, list) and isinstance(candidate, list):
+        compare_items(label, reference, candidate)
+    elif reference != candidate or isinstance(reference, bool) != isinstance(candidate, bool):
+        raise AssertionError(f'{label}: reference {repr(reference)[:300]}, candidate {repr(candidate)[:300]}')
+
+
+def compare_fields(label, reference, candidate):
+    if reference.keys() != candidate.keys():
+        missing = sorted(reference.keys() - candidate.keys())
+        extra = sorted(candidate.keys() - reference.keys())
+        raise AssertionError(f'{label}: missing candidate fields {missing}, extra candidate fields {extra}')
+    for key in sorted(reference):
+        compare_at(f'{label}/{key}', reference[key], candidate[key])
+
+
+def compare_items(label, reference, candidate):
+    if len(reference) != len(candidate):
+        raise AssertionError(f'{label}: reference length {len(reference)}, candidate length {len(candidate)}')
+    for index, (left, right) in enumerate(zip(reference, candidate)):
+        compare_at(f'{label}/{index}', left, right)
+
+
+def call_tool(session, name, request):
+    return session.request('tools/call', {'name': name, 'arguments': {'request': request}})
+
+
+def normalize_summary(response, summary, report_id):
+    if not isinstance(report_id, str) or not report_id:
+        raise AssertionError('Report ID must be a non-empty string')
+    seconds = re.sub(r'\.\d+(?=Z$|[+-]\d{2}:\d{2}$)', '', summary['expiresAt'])
+    expiry = datetime.fromisoformat(seconds.removesuffix('Z') + '+00:00' if seconds.endswith('Z') else seconds)
+    if expiry.tzinfo is None:
+        raise AssertionError('Expiry must carry a time zone')
+    normalized = dict(summary, reportId='<report ID>', expiresAt='<expiry>')
+    template = f'Report {report_id};'
+    content = [dict(block, text=block['text'].replace(template, 'Report <report ID>;'))
+               if block.get('type') == 'text' else block for block in response['content']]
+    return dict(response, structuredContent=normalized, content=content)
+
+
+def report_pages(session, report_id, section, **filters):
+    request = {'reportId': report_id, 'section': section, 'limit': 3, **filters}
+    seen = set()
+    while True:
+        response = call_tool(session, PAGE_TOOL, request)
+        page = SMOKE.structured(response)
+        cursor = page.get('nextCursor')
+        validate_page(page, report_id, section)
+        remember_cursor(cursor, seen, section)
+        normalized = dict(page, reportId='<report ID>')
+        if cursor is not None:
+            normalized['nextCursor'] = '<cursor>'
+        yield dict(response, structuredContent=normalized)
+        if cursor is None:
+            return
+        request['cursor'] = cursor
+
+
+def validate_page(page, report_id, section):
+    if (page['reportId'], page['section'], page['schemaVersion']) != (report_id, section, '3'):
+        raise AssertionError(f'Malformed {section} page')
+
+
+def remember_cursor(cursor, seen, section):
+    if cursor is None:
+        return
+    if not isinstance(cursor, str) or not cursor:
+        raise AssertionError(f'Invalid {section} cursor')
+    if cursor in seen:
+        raise AssertionError(f'Repeated {section} cursor')
+    seen.add(cursor)
+
+
+def reconstruct_raw(session, report_id):
+    pages = [response['structuredContent'] for response in report_pages(session, report_id, 'raw')]
+    total = pages[0]['total']
+    raw = ''.join(raw_chunk(page, total) for page in pages).encode('utf-8')
+    if len(raw) != total:
+        raise AssertionError(f'Raw report announced {total} bytes and returned {len(raw)} bytes')
+    return json.loads(raw)
+
+
+def raw_chunk(page, total):
+    if page['total'] != total:
+        raise AssertionError('Raw report total changed between pages')
+    if not page['rawChunk'] or page['items']:
+        raise AssertionError('Malformed raw report page')
+    return page['rawChunk']
+
+
+def sections(summary):
+    base = [('files', {}), ('modules', {}), ('diagnostics', {})]
+    if summary['kind'] == 'inspection':
+        base.append(('prerequisites', {}))
+    else:
+        base.extend((name, {}) for name in ('entities', 'findings', 'metrics'))
+        base.extend(('findings', {'family': item['family']}) for item in summary['families'])
+    if summary['diagnostics']:
+        base.append(('diagnostics', {'diagnosticCode': summary['diagnostics'][0]['code']}))
+    return base
+
+
+def capture(session, name, arguments):
+    response = call_tool(session, name, arguments)
+    summary = SMOKE.structured(response)
+    report_id = summary['reportId']
+    if summary['schemaVersion'] != '3':
+        raise AssertionError(f'{name} did not return a schema-v3 summary')
+    return {
+        'reply': normalize_summary(response, summary, report_id),
+        'raw': reconstruct_raw(session, report_id),
+        'sections': {section_label(section, filters): list(report_pages(session, report_id, section, **filters))
+                     for section, filters in sections(summary)},
+    }
+
+
+def section_label(section, filters):
+    suffix = ''.join(f'[{key}={value}]' for key, value in filters.items())
+    return section + suffix
+
+
+def run_case(sessions, case, root, tools):
+    copy_case(case, root)
+    before = fingerprint_checkout(root)
+    for name in tools:
+        arguments = {'projectRoot': str(root)}
+        if name != 'check_hotspots':
+            arguments['execute'] = False
+        compare_tool(sessions, case, name, arguments)
+    if case == 'mixed' and 'inspect_project' in tools:
+        compare_inspection_scopes(sessions, root)
+    if fingerprint_checkout(root) != before:
+        raise AssertionError(f'{case}: source-only MCP calls modified the fixture checkout')
+    print(f'PASS {case}: {len(tools)} source-only MCP tools and complete reports', flush=True)
+
+
+def compare_tool(sessions, label, name, arguments):
+    reference, candidate = [capture(session, name, arguments) for session in sessions]
+    compare_at(f'{label}/{name}', reference, candidate)
+
+
+def compare_inspection_scopes(sessions, root):
+    inspection = {'projectRoot': str(root), 'execute': False}
+    selected = dict(inspection, scope='paths', paths=['csharp/Quality.Sample'])
+    changed = dict(inspection, scope='changed')
+    compare_tool(sessions, 'mixed/paths', 'inspect_project', selected)
+    compare_tool(sessions, 'mixed/changed', 'inspect_project', changed)
+
+
+def compare_catalogs(sessions, selected_tools):
+    selected = set(selected_tools or TOOLS) | {PAGE_TOOL}
+    catalogs = [tool_catalog(session) for session in sessions]
+    validate_catalog('reference', catalogs[0], selected)
+    validate_catalog('candidate', catalogs[1], selected)
+    if selected_tools:
+        catalogs = [select_tools(catalog, selected) for catalog in catalogs]
+    compare_at('tools/list', *catalogs)
+
+
+def validate_catalog(label, catalog, selected):
+    names = [tool['name'] for tool in catalog]
+    missing = selected - set(names)
+    if len(names) != len(set(names)) or missing:
+        raise AssertionError(f'{label} tool catalog missing {sorted(missing)} or contains duplicates')
+
+
+def select_tools(catalog, selected):
+    return [tool for tool in catalog if tool['name'] in selected]
+
+
+def open_session(stack, package):
+    session = SMOKE.McpSession(package.resolve())
+    stack.callback(session.close)
+    return session
+
+
+def run(arguments):
+    selected_tools = ['inspect_project'] if arguments.inspection_slice else arguments.tool
+    with ExitStack() as stack:
+        directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='cqc-mcp-parity-'))).resolve()
+        sessions = [open_session(stack, package) for package in (arguments.reference, arguments.candidate)]
+        compare_catalogs(sessions, selected_tools)
+        for case in dict.fromkeys(arguments.case or CASES):
+            defaults = TOOLS if case == 'mixed' else ('inspect_project', 'check_all')
+            run_case(sessions, case, directory / case, selected_tools or defaults)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('reference', type=Path, help='Directory containing the reference cqc package')
+    parser.add_argument('candidate', type=Path, help='Directory containing the candidate cqc package')
+    parser.add_argument('--case', action='append', choices=CASES, help='Run only the selected fixture cases')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--tool', action='append', choices=TOOLS, help='Compare only selected tools and report paging')
+    selection.add_argument('--inspection-slice', action='store_true',
+                           help='Compare inspection and report paging for the staged Rust host')
+    try:
+        run(parser.parse_args())
+    except (AssertionError, KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f'Parity check failed: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
