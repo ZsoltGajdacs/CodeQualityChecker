@@ -33,7 +33,7 @@ The workspace uses ports and adapters with a functional core.
 | `cqc-mcp` | MCP stdio, schema, request decoding, and response encoding | `cqc-app` |
 | `cqc` | Executable and dependency wiring | `cqc-app`, `cqc-adapters`, `cqc-mcp` |
 
-`cqc-domain` uses `no_std` and `alloc` and forbids unsafe code. It takes facts and other inputs explicitly. It has no Cargo dependencies. Tests in `cqc-architecture` check workspace membership and manifest edges, including optional and target-specific entries. They also check domain source and targets for explicit standard-library imports, external source inclusion, symlinks, and build scripts. Run `cargo test --workspace --locked` from the repository root. Pull requests and the release workflow run the same command.
+`cqc-domain` uses `no_std` and `alloc` and forbids unsafe code. It takes facts and other inputs explicitly. It has no Cargo dependencies. Tests in `cqc-architecture` check workspace membership and manifest edges, including optional and target-specific entries. They also check domain source and targets for explicit standard-library imports, external source inclusion, symlinks, and build scripts. Local verification runs these tests with `cargo test --workspace --locked` from the repository root.
 
 The differential harness compares all public MCP tools against the .NET reference using the same fixture trees. It checks schemas, structured results, indexed pages, and reconstructed raw reports. The evidence harness also runs real Maven and .NET builds, compares normalized evidence archives, verifies cached reads in both directions, and checks that source edits invalidate scoring evidence.
 

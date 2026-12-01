@@ -47,7 +47,7 @@ For a squash merge, put the intended type and any breaking-change marker in the 
 
 ## Rust architecture
 
-Keep domain logic in `cqc-domain` under `no_std` with `alloc`, use cases and ports in `cqc-app`, I/O implementations in `cqc-adapters`, and MCP transport in `cqc-mcp`. The `cqc` executable composes them. Follow the dependency table in [the architecture guide](docs/architecture.md). Run `cargo test --workspace --locked` to check the Cargo graph and the domain's source boundaries.
+Keep domain logic in `cqc-domain` under `no_std` with `alloc`, use cases and ports in `cqc-app`, I/O implementations in `cqc-adapters`, and MCP transport in `cqc-mcp`. The `cqc` executable composes them. Follow the dependency table in [the architecture guide](docs/architecture.md). Run `cargo test --workspace --locked` as part of local verification to check the Cargo graph and the domain's source boundaries.
 
 ## CodeScene
 

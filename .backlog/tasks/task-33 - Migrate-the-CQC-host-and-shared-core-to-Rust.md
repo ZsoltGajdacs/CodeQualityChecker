@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-01T20:03:52Z'
-updated_date: '2026-12-01T21:02:38Z'
+updated_date: '2026-12-01T21:30:33Z'
 labels: []
 dependencies: []
 type: feature
@@ -42,10 +42,12 @@ Added Cargo dependency and domain purity tests, a black-box MCP parity harness, 
 Verified the architecture tests, Rust workspace tests, Clippy, and CodeScene safeguard. Inspection parity also covers explicit paths and staged, unstaged, and untracked Git scope. Inspection raw reports are compared as decoded JSON plus per-host byte-count and cursor checks. Hosted status-check enforcement and release cutover remain pending.
 
 Verified every public MCP tool against the .NET reference across the public fixture sets. Real C# and Maven execution produced compatible reference and coverage evidence, supported cached reuse in both directions, and rejected stale inputs. Also verified the Apple Silicon archive, checksum, isolated installer, and both plugin configurations. Rust workspace tests, strict Clippy, CodeScene, and a public fixture performance comparison passed.
+
+Architecture checks are part of local Cargo verification. Removed the GitHub Actions architecture workflow and the architecture test step from the release workflow.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-The default Apple Silicon release now launches the native Rust MCP host. Rust owns scoring, orchestration, execution coordination, evidence, and reports. The compiler workers remain separate and the .NET host remains an opt-in parity reference. The release workflow and architecture checks are committed for the normal mainline release process.
+The default Apple Silicon release launches the native Rust MCP host. Rust owns scoring, orchestration, execution coordination, evidence, and reports. The compiler workers remain separate and the .NET host remains an opt-in parity reference. Architecture checks run as part of local Cargo verification.
 <!-- SECTION:FINAL_SUMMARY:END -->
