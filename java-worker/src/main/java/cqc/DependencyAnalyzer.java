@@ -16,10 +16,15 @@ import static cqc.AstIdentity.*;
 final class DependencyAnalyzer {
     private final MavenClasspath.Reporter reporter;
     private final Worker.Source source;
+    private final CallResolution callResolution;
     private final Map<String, Set<Worker.Location>> references = new TreeMap<>();
     private boolean complete = true;
 
-    DependencyAnalyzer(MavenClasspath.Reporter reporter, Worker.Source source) { this.reporter = reporter; this.source = source; }
+    DependencyAnalyzer(MavenClasspath.Reporter reporter, Worker.Source source, CallResolution callResolution) {
+        this.reporter = reporter;
+        this.source = source;
+        this.callResolution = callResolution;
+    }
     record Result(List<Worker.DependencyFact> edges, boolean complete) { }
 
     Result analyze(TypeDeclaration<?> type) {
@@ -57,7 +62,7 @@ final class DependencyAnalyzer {
     }
 
     private void call(MethodCallExpr call) {
-        try { add(call.resolve().declaringType().getQualifiedName(), call); }
+        try { add(callResolution.resolve(call).orElseThrow().declaringType().getQualifiedName(), call); }
         catch (RuntimeException exception) {
             String target = call.getScope().map(scope -> display(scope) + ".").orElse("") + call.getNameAsString();
             unresolved("call", target, call);
@@ -92,7 +97,7 @@ final class DependencyAnalyzer {
     }
 
     private void methodReference(MethodReferenceExpr reference) {
-        try { add(reference.resolve().declaringType().getQualifiedName(), reference); }
+        try { add(callResolution.resolve(reference).orElseThrow().declaringType().getQualifiedName(), reference); }
         catch (RuntimeException exception) {
             unresolved("method_reference", display(reference.getScope()) + "::" + reference.getIdentifier(), reference);
         }
