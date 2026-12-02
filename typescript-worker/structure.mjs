@@ -74,7 +74,8 @@ export function collectStructure(file, source, complete) {
         return occurrence === 1 ? key : key + '~' + occurrence;
     }
     function add(id, kind, span, roots) {
-        executables.push({ id: file + '#' + id, typeId: file, kind, language, location: span, ...measure(roots, source) });
+        const measurements = measure(roots, source, { includeDuplication: kind !== 'moduleBody' });
+        executables.push({ id: file + '#' + id, typeId: file, kind, language, location: span, ...measurements });
     }
     function walk(node, owner) {
         if (isTypeOnly(node)) return;

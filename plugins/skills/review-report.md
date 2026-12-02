@@ -18,6 +18,8 @@ For TypeScript bundler projects, existing CSS, PNG, SVG and `?url` assets can re
 
 Duplication checks require at least four lines of body code. Signatures, comments, blank lines, brace-only lines, and separately analyzed nested bodies are excluded from the count. A project can raise the minimum with `duplicateMinLines`. Node-count and similarity thresholds also apply.
 
+TypeScript module-level statements contribute to static complexity. Duplication checks exclude the combined module body and assess separately measured bodies under the usual thresholds.
+
 When diagnostics identify a legacy reference manifest or changed or missing build outputs, explain which assessments lack evidence. The current manifests verify Maven classpath entries and .NET assemblies in their existing locations. Refresh them through an authorized `execute: true` run when the requested assessment needs that evidence.
 
 Maven execution collects coverage from a module's own tests and from downstream tests in the same reactor when their JaCoCo execution data matches the module's compiled classes. A valid local report remains available if downstream data cannot be used. Explain missing coverage using the module and class attribution in the diagnostics.

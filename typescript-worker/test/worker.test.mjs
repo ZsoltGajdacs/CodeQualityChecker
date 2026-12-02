@@ -82,6 +82,35 @@ test('synthetic executable identities cannot collide with named declarations', t
     assert.deepEqual(facts.executables.map(({ id }) => id), ['module.ts#!module', 'module.ts#module']);
 });
 
+test('module bodies retain complexity evidence and their callables retain duplication evidence', t => {
+    const input = fixture(t, { 'module.ts': [
+        'import { catalog } from "./library";',
+        'const { archive } = catalog;',
+        'export const route = archive || "/";',
+        'export const label = (name: string) => {',
+        '    const normalized = name.trim();',
+        '    return normalized || "archive";',
+        '};'
+    ].join('\n') });
+    const facts = analyze({ ...input, sourceOnly: true });
+    const [module, label] = facts.executables;
+
+    assert.equal(module.id, 'module.ts#!module');
+    assert.equal(module.kind, 'moduleBody');
+    assert.equal(module.location.startLine, 2);
+    assert.equal(module.location.endLine, 7);
+    assert.equal(module.complexity, 2);
+    assert.equal(module.nodeCount, 21);
+    assert.deepEqual(module.fingerprints, []);
+    assert.equal(module.duplicationLines, null);
+
+    assert.equal(label.id, 'module.ts#label');
+    assert.equal(label.kind, 'callable');
+    assert.equal(label.complexity, 2);
+    assert.ok(label.fingerprints.length > 0);
+    assert.equal(label.duplicationLines, 2);
+});
+
 test('evaluated class declaration expressions are independently measured', t => {
     const input = fixture(t, { 'classes.ts': [
         '@decorate(ready && token)',

@@ -61,21 +61,22 @@ function codeLines(roots, source) {
     return lines.size;
 }
 
-export function measure(roots, source) {
+export function measure(roots, source, { includeDuplication = true } = {}) {
     let complexity = 1;
     let nodeCount = 0;
     const fingerprints = new Set();
     const prior = [];
     function count(node) {
-        const token = fingerprint(node);
         if (addsDecision(node)) complexity++;
         nodeCount++;
-        prior.push(token);
+        if (!includeDuplication) return;
+        prior.push(fingerprint(node));
         if (prior.length === 3) {
             fingerprints.add(prior.join('/'));
             prior.shift();
         }
     }
     roots.forEach(root => visitBody(root, count, ts.forEachChild));
-    return { complexity, nodeCount, fingerprints: [...fingerprints].sort(), duplicationLines: codeLines(roots, source) };
+    const duplicationLines = includeDuplication ? codeLines(roots, source) : null;
+    return { complexity, nodeCount, fingerprints: [...fingerprints].sort(), duplicationLines };
 }
