@@ -4,6 +4,12 @@ The fixed-scope tools use source and static project configuration for static com
 
 When a fixed-scope review runs with `execute: true`, it runs all five scoring families and applicable local SonarSource rules for C# and TypeScript/React. Execution runs in the checkout and can modify it through project build or test code. Normal build outputs remain available for reuse, and CQC writes evidence to `.cqc/`. The supported build and test integrations are Maven/JUnit 5 and SDK-style .NET/xUnit with VSTest. The bundled Sonar analyzers run offline. Their findings carry zero score deduction.
 
+## Run active checks
+
+An authorized `execute: true` check can take 10–15 minutes, including when a follow-up check runs restores, builds, or tests. For any check that supports execution, set `request.timeoutSeconds` to `1200` (20 minutes) before calling the tool, or use the valid timeout the user specified. If the MCP client has a separate configurable call deadline, set it at least 60 seconds longer than the CQC request timeout.
+
+Wait for the original call to finish and retrieve its report when it returns. If the call times out, identify whether CQC or the MCP client reached its deadline when the error makes that clear. Confirm the original run has ended before retrying.
+
 ## Additional checks on request
 
 Use `inspect_project` when module or language support is unclear and more detail is needed. For a follow-up with explicit paths, a Git comparison base, saved evidence, or a specific family, use `check_all` or the individual family tool. Pass `scope: "paths"` with repository-relative `paths`, or `scope: "changed"` with `gitBase` for a Git comparison. Choose `check_test_quality` for test structure, `check_duplication` for structural clones, or `check_dependencies` for semantic cycles, coupling, and configured boundaries. With `execute: false`, these tools can reuse matching local evidence and accept `reportPath` for a CQC coverage evidence file.
