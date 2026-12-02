@@ -111,14 +111,23 @@ pub(super) fn java(package: &Path, entry_point: Option<&str>) -> Option<Command>
 }
 
 pub(crate) fn typescript(package: &Path) -> Result<Command, &'static str> {
+    typescript_entry(package, "worker.mjs")
+}
+
+pub(super) fn typescript_session(package: &Path) -> Result<Command, &'static str> {
+    typescript_entry(package, "session.mjs")
+}
+
+fn typescript_entry(package: &Path, script: &str) -> Result<Command, &'static str> {
     let packaged = package.join("typescript-worker");
     let (entry, node) = if packaged.is_dir() {
         (
-            packaged.join("worker.mjs"),
+            packaged.join(script),
             Some(package.join("node-runtime/bin/node")),
         )
     } else {
-        let entry = ancestor_file(package, Path::new("typescript-worker/worker.mjs"))
+        let relative = Path::new("typescript-worker").join(script);
+        let entry = ancestor_file(package, &relative)
             .ok_or("Install the packaged TypeScript worker or restore its locked development dependencies.")?;
         (entry, node_on_path())
     };

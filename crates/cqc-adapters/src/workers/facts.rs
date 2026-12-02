@@ -141,16 +141,22 @@ fn decode_typescript(output: Output, source_only: bool, files: usize) -> Value {
             ),
         );
     }
-    let mut facts = match serde_json::from_slice(&output.stdout) {
+    let facts = match serde_json::from_slice(&output.stdout) {
         Ok(facts) if valid_typescript_facts(&facts, files) => facts,
-        _ => {
-            return unavailable(
-                language,
-                "typescript.worker_protocol",
-                format!("Invalid TypeScript worker facts.{INSTALL_MATCHING}"),
-            );
-        }
+        _ => return typescript_protocol_failure(),
     };
+    typescript_facts(facts, source_only)
+}
+
+pub(super) fn typescript_protocol_failure() -> Value {
+    unavailable(
+        Language::TypeScript,
+        "typescript.worker_protocol",
+        format!("Invalid TypeScript worker facts.{INSTALL_MATCHING}"),
+    )
+}
+
+pub(super) fn typescript_facts(mut facts: Value, source_only: bool) -> Value {
     annotate_typescript_gaps(&mut facts);
     if !source_only {
         facts["diagnostics"].as_array_mut().expect("validated diagnostic array").push(json!({
@@ -168,7 +174,7 @@ fn annotate_typescript_gaps(facts: &mut Value) {
     }
 }
 
-fn valid_typescript_facts(facts: &Value, files: usize) -> bool {
+pub(super) fn valid_typescript_facts(facts: &Value, files: usize) -> bool {
     facts["schemaVersion"] == "2"
         && items(facts, "types").len() == files
         && [

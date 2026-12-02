@@ -1,109 +1,18 @@
+mod changes;
+
+pub(super) use changes::changes;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
 use cqc_app::review::{Changes, History, HotspotWindow};
 use cqc_app::{DiscoveryControl, DiscoveryError, ProjectSnapshot};
-use cqc_domain::{ChangedFile, Diagnostic, HotspotEdits, LineHunk};
+use cqc_domain::{Diagnostic, HotspotEdits};
 use time::OffsetDateTime;
 
-use crate::discovery::git::{command, configured_filters};
+use crate::discovery::git::command;
 use crate::process::execute;
-
-pub(super) fn changes(
-    snapshot: &ProjectSnapshot,
-    control: &DiscoveryControl,
-) -> Result<Changes, DiscoveryError> {
-    let root = &snapshot.root;
-    let revision = head(root, control)?;
-    let tracked = if let Some(head) = &revision {
-        let paths = output(
-            root,
-            ["ls-tree", "-r", "-z", "--name-only", head, "--", "."],
-            control,
-        )?;
-        paths.split_terminator('\0').map(str::to_owned).collect()
-    } else {
-        BTreeSet::new()
-    };
-    let filters = if tracked.is_empty() {
-        Vec::new()
-    } else {
-        configured_filters(root, control)?
-    };
-    let query = DiffQuery {
-        root,
-        filters: &filters,
-        control,
-    };
-    let mut files = BTreeMap::new();
-    for path in &snapshot.selected_files {
-        control.check()?;
-        let whole_file = !tracked.contains(path);
-        let hunks = if let Some(head) = revision.as_deref().filter(|_| !whole_file) {
-            query.hunks(head, path)?
-        } else {
-            Vec::new()
-        };
-        files.insert(path.clone(), ChangedFile { whole_file, hunks });
-    }
-    Ok(Changes { revision, files })
-}
-
-struct DiffQuery<'a> {
-    root: &'a Path,
-    filters: &'a [String],
-    control: &'a DiscoveryControl,
-}
-
-impl DiffQuery<'_> {
-    fn hunks(&self, head: &str, path: &str) -> Result<Vec<LineHunk>, DiscoveryError> {
-        let mut git = local_command(self.root);
-        for filter in self.filters {
-            git.args(["-c", filter]);
-        }
-        let from = format!("{head}:./{path}");
-        git.args([
-            "--literal-pathspecs",
-            "diff",
-            "--relative",
-            "--no-renames",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--ignore-submodules=all",
-            "--text",
-            "--unified=0",
-            "--inter-hunk-context=0",
-            "--output-indicator-new=+",
-            "--output-indicator-old=-",
-            "--output-indicator-context= ",
-            &from,
-            "--",
-            path,
-        ]);
-        let patch = checked(self.root, &mut git, self.control)?;
-        patch
-            .lines()
-            .filter(|line| line.starts_with("@@ "))
-            .map(parse_hunk)
-            .collect()
-    }
-}
-
-fn parse_hunk(line: &str) -> Result<LineHunk, DiscoveryError> {
-    let invalid = || request_error("Git scope unavailable: invalid diff hunk.");
-    let (_, rest) = line.split_once(" +").ok_or_else(invalid)?;
-    let (range, suffix) = rest.split_once(' ').ok_or_else(invalid)?;
-    if !suffix.starts_with("@@") {
-        return Err(invalid());
-    }
-    let (start, count) = range.split_once(',').unwrap_or((range, "1"));
-    Ok(LineHunk {
-        start: start.parse().map_err(|_| invalid())?,
-        count: count.parse().map_err(|_| invalid())?,
-    })
-}
 
 pub(super) fn history(
     snapshot: &ProjectSnapshot,
