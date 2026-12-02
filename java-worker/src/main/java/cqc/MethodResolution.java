@@ -4,6 +4,7 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.stmt.*;
+import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -18,8 +19,13 @@ final class MethodResolution {
     }
     private final MavenClasspath.Reporter reporter;
     private final SymbolContexts symbols;
+    private final CallResolution callResolution;
 
-    MethodResolution(MavenClasspath.Reporter reporter, SymbolContexts symbols) { this.reporter = reporter; this.symbols = symbols; }
+    MethodResolution(MavenClasspath.Reporter reporter, SymbolContexts symbols, CallResolution callResolution) {
+        this.reporter = reporter;
+        this.symbols = symbols;
+        this.callResolution = callResolution;
+    }
 
     Identity identity(String file, String typeId, CallableDeclaration<?> declaration) {
         try { return new Identity(callableId(declaration), true); }
@@ -71,15 +77,15 @@ final class MethodResolution {
             try {
                 if (node instanceof AssertStmt) assertions++;
                 if (node instanceof MethodCallExpr call) {
-                    var resolved = call.resolve();
+                    var resolved = callResolution.resolve(call).orElseThrow();
                     add(resolved);
-                    if (TestRecognition.assertion(resolved)) assertions++;
+                    if (JavaAssertions.recognizes(resolved)) assertions++;
                 }
-                if (node instanceof MethodReferenceExpr reference) add(reference.resolve());
+                if (node instanceof MethodReferenceExpr reference) add(callResolution.resolve(reference).orElseThrow());
             } catch (RuntimeException exception) { complete = false; }
         }
 
-        private void add(com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration method) {
+        private void add(ResolvedMethodDeclaration method) {
             ids.add(symbols.method(methodId(method), method.declaringType().getQualifiedName(), source.context().id()));
         }
 

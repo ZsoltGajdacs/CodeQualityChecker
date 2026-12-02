@@ -46,7 +46,9 @@ Diagnostic groups include scoped counts when available. `selectedCount` counts d
 
 Use `diagnosticCode` to retrieve a specific diagnostic or prerequisite by exact code. For example, request `{"reportId":"<id>","section":"diagnostics","diagnosticCode":"java.classpath_conflict"}` and keep the filter when following `nextCursor`.
 
-For Java dependency analysis, use the location and construct on unresolved symbol diagnostics to identify the affected reference. Check classpath and context diagnostics before attributing an unresolved symbol to missing Maven evidence.
+For Java dependency analysis, use the location and construct on unresolved symbol diagnostics to identify the affected reference. Check classpath and context diagnostics before interpreting an unresolved-call total. One missing dependency can leave several calls in a fluent chain unresolved. For Maven, an authorized `execute: true` review refreshes the evaluated main and test classpaths, including transitives.
+
+Resolved Reactor StepVerifier terminal verification calls count as Java assertions. Expectations without terminal verification and `verifyLater()` by itself earn zero credit. A test with incomplete call evidence stays incomplete. Use the affected test's evidence and call locations when explaining an assertion finding.
 
 For `java.coverage_signature_ambiguous`, report the owning Maven module and the JVM signature listed in `construct`. CQC withholds the affected method's coverage when several authored methods match that entry.
 

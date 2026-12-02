@@ -19,9 +19,9 @@ final class MethodAnalyzer {
         }
     }
 
-    MethodAnalyzer(MavenClasspath.Reporter reporter, SymbolContexts symbols, boolean sourceOnly) {
+    MethodAnalyzer(MethodResolution resolution, boolean sourceOnly) {
         this.sourceOnly = sourceOnly;
-        resolution = new MethodResolution(reporter, symbols);
+        this.resolution = resolution;
     }
 
     Worker.MethodFact analyze(Owner owner, CallableDeclaration<?> declaration, ExecutableDiscovery.Body body) {

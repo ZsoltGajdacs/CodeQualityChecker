@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use cqc_adapters::{FileDiscovery, WorkerOptions, WorkerRequest, WorkerSet};
 use cqc_app::{Discovery, DiscoveryControl, DiscoveryRequest, Language, Scope};
 
+#[path = "workers/reactor.rs"]
+mod reactor;
+
 fn package() -> PathBuf {
     let path = env::var_os("CQC_TEST_PACKAGE").expect("set CQC_TEST_PACKAGE to a worker package");
     PathBuf::from(path).canonicalize().unwrap()

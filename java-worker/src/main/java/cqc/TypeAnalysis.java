@@ -8,7 +8,6 @@ import static cqc.AstIdentity.*;
 final class TypeAnalysis {
     private final MavenClasspath.Reporter reporter;
     private final SymbolContexts symbols;
-    private final MethodAnalyzer methods;
     private final boolean sourceOnly;
     record Result(Worker.TypeFact type, List<Worker.MethodFact> methods, List<Worker.DependencyFact> dependencies,
         List<Worker.ExecutableFact> executables, Optional<Worker.ClassDeclarationFact> classDeclaration) { }
@@ -19,7 +18,6 @@ final class TypeAnalysis {
         this.reporter = reporter;
         this.symbols = symbols;
         this.sourceOnly = sourceOnly;
-        methods = new MethodAnalyzer(reporter, symbols, sourceOnly);
     }
 
     Result analyze(Worker.Source source, TypeDeclaration<?> type) {
@@ -27,13 +25,14 @@ final class TypeAnalysis {
         String id = SymbolContexts.qualify(source.context().id(), name);
         boolean nested = ExecutableDiscovery.belongsToInitializer(type);
         if (sourceOnly || nested) id += sourceKey(source.file(), type);
-        var edges = sourceOnly ? NO_EDGES : readEdges(source, type, id);
+        var callResolution = new CallResolution();
+        var edges = sourceOnly ? NO_EDGES : readEdges(source, type, id, callResolution);
         var owner = new MethodAnalyzer.Owner(source, id);
         var executables = new ArrayList<Worker.ExecutableFact>();
         var discovery = new ExecutableDiscovery(unit -> executables.add(executable(owner, unit)));
         discovery.discover(type, nested);
         var fact = typeFact(owner, type, edges.complete() && !nested);
-        var callableFacts = nested ? List.<Worker.MethodFact>of() : methods(owner, type, discovery);
+        var callableFacts = nested ? List.<Worker.MethodFact>of() : methods(owner, type, discovery, callResolution);
         return new Result(fact, callableFacts, edges.facts(), executables, classDeclaration(type, fact));
     }
 
@@ -67,7 +66,9 @@ final class TypeAnalysis {
         return declaration.isInterface() || declaration.isAbstract();
     }
 
-    private List<Worker.MethodFact> methods(MethodAnalyzer.Owner owner, TypeDeclaration<?> type, ExecutableDiscovery discovery) {
+    private List<Worker.MethodFact> methods(MethodAnalyzer.Owner owner, TypeDeclaration<?> type, ExecutableDiscovery discovery,
+        CallResolution callResolution) {
+        var methods = new MethodAnalyzer(new MethodResolution(reporter, symbols, callResolution), sourceOnly);
         var facts = new ArrayList<Worker.MethodFact>();
         for (var member : type.getMembers()) {
             if (member instanceof MethodDeclaration method)
@@ -83,8 +84,8 @@ final class TypeAnalysis {
         return facts;
     }
 
-    private Edges readEdges(Worker.Source source, TypeDeclaration<?> type, String id) {
-        var dependencies = new DependencyAnalyzer(reporter, source).analyze(type);
+    private Edges readEdges(Worker.Source source, TypeDeclaration<?> type, String id, CallResolution callResolution) {
+        var dependencies = new DependencyAnalyzer(reporter, source, callResolution).analyze(type);
         var edges = canonicalizeEdges(source, id, dependencies.edges());
         return new Edges(edges.facts(), dependencies.complete() && edges.complete());
     }
