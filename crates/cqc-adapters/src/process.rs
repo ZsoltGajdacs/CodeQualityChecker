@@ -13,21 +13,15 @@ pub(crate) fn execute(
     control: &DiscoveryControl,
 ) -> Result<Output, DiscoveryError> {
     control.check()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let mut child = command
+    command
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| DiscoveryError::io(root, error))?;
+        .stderr(Stdio::piped());
+    let mut child = spawn_group(command).map_err(|error| DiscoveryError::io(root, error))?;
     let stdin = child.stdin.take();
     let stdout = child.stdout.take().expect("child stdout is piped");
     let stderr = child.stderr.take().expect("child stderr is piped");
@@ -44,7 +38,7 @@ pub(crate) fn execute(
         };
         let status = wait(root, &mut child, control, pipes_closed);
         if status.is_err() {
-            stop(&mut child);
+            kill_and_reap(&mut child);
         }
         let status = status?;
         if let Some(send) = send {
@@ -98,7 +92,16 @@ fn wait(
     }
 }
 
-fn stop(child: &mut Child) {
+pub(crate) fn spawn_group(command: &mut Command) -> io::Result<Child> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command.spawn()
+}
+
+pub(crate) fn kill_and_reap(child: &mut Child) {
     #[cfg(unix)]
     {
         use rustix::process::{Pid, Signal, kill_process_group};

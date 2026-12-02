@@ -1,6 +1,7 @@
 mod command;
 mod facts;
 mod maven;
+mod typescript;
 mod wire;
 
 use std::path::{Path, PathBuf};
@@ -33,11 +34,15 @@ struct Invocation<'a> {
 
 pub struct WorkerSet {
     package: PathBuf,
+    typescript_session: typescript::TypeScriptSession,
 }
 
 impl WorkerSet {
     pub fn new(package: PathBuf) -> Self {
-        Self { package }
+        Self {
+            package,
+            typescript_session: typescript::TypeScriptSession::default(),
+        }
     }
 
     pub(crate) fn package(&self) -> &Path {
@@ -68,6 +73,21 @@ impl WorkerSet {
             root: &snapshot.root,
             payload: wire::analysis_request(snapshot, language, options),
         };
+        if language == Language::TypeScript {
+            let request = typescript::Request {
+                snapshot: &invocation.payload,
+                source_only: options.source_only,
+                files: count,
+            };
+            match self
+                .typescript_session
+                .analyze(&self.package, request, control)
+            {
+                Ok(Some(facts)) => return Ok(facts),
+                Ok(None) => {}
+                Err(error) => return LaunchError::Process(error).analysis_facts(language),
+            }
+        }
         let output = match self.run(language, invocation, control) {
             Ok(output) => output,
             Err(error) => return error.analysis_facts(language),

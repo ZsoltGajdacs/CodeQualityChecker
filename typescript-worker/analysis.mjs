@@ -12,14 +12,15 @@ export function analyze(snapshot) {
     return report(collect(snapshot));
 }
 
-export async function analyzeWithSonar(snapshot) {
+export async function analyzeWithSonar(snapshot, isolatedProcess = true) {
     const analysis = collect(snapshot);
     const selected = new Set(snapshot.selectedFiles);
     const files = analysis.facts.filter(fact => selected.has(fact.file));
     let sonar;
     try {
         const { scanSonar } = await import('./sonar.mjs');
-        sonar = scanSonar(files, analysis.workspace);
+        sonar = scanSonar(files, analysis.workspace, isolatedProcess);
+        if (sonar === null) return null;
     } catch (error) {
         sonar = { violations: [], diagnostics: [{ code: 'sonar.typescript_failed',
             message: error instanceof Error ? error.message : String(error), language }] };

@@ -15,6 +15,8 @@ The processing pipeline is:
 
 Repository context remains available for cross-file dependencies, clone groups, helpers, and partial classes when only one file is selected. Method identities include the declaring type and parameter signature. C# identities also include generic method arity and the owning project path when a project owns the source. Partial declarations merge within their owning project and retain their separate source locations.
 
+Uncommitted reviews compare tracked files to the pinned HEAD and treat new files and rename destinations as whole files. The Git adapter batches eligible paths through a temporary index, then verifies the scope again before publishing. The repository index is left intact. Small selections and paths with Git attribute or line-ending conversions use the per-file comparison.
+
 The C# adapter groups files by project and builds a Roslyn compilation for each group. Supported project references link the compilations in dependency order. The symbol identity component maps resolved symbols back to their owning projects so helpers and type edges can cross project boundaries. Loose files use their own context. External reference metadata and incomplete analysis diagnostics are scoped by project.
 
 The TypeScript adapter emits one source-module entity per authored `.ts` or `.tsx` file for complexity, duplication, and dependencies. It also supplies authored class declarations for hotspot scoring. The worker supplies executable ranges and structural fingerprints for functions, components, hooks, class members, nested callbacks, and module-level code. Compiler resolution supplies module edges for imports and re-exports, including type-only imports and literal dynamic imports.
@@ -73,7 +75,9 @@ The Java worker reads one `ProjectSnapshot` JSON object from stdin and emits one
 
 The Roslyn worker reads one schema-v1 request from stdin and returns one reply with `schemaVersion`, `result`, and `error`. The `analyze` operation takes a project snapshot, `execute` takes a snapshot and run directory, and `coverage` takes build results and method facts. The worker preserves analyzer-failure flags and internal syntax-gap diagnostic data across the process boundary. These fields are private to the worker and are excluded from public reports.
 
-The TypeScript worker uses the same stdin/stdout protocol shape with facts schema 2. The package places it under `typescript-worker/` and launches it with `node-runtime/bin/node`. Development uses Node 24 from `PATH` and the worker's locked compiler dependency.
+The TypeScript worker uses facts schema 2. The Rust host lazily starts one reusable TypeScript process, with a private newline-delimited protocol and one request in flight. Each request creates its own workspace, compiler and lint state. Loaded runtimes and libraries can stay warm between requests. The host stops the process after 60 seconds idle, after cancellation, timeout or protocol failure, and at shutdown. The one-shot JSON protocol serves the reference host and requests where a session is busy or fails to start. It also isolates Sonar's React version detection when that mode can load the project's React package. Roslyn and Java continue to use their one-shot worker protocols.
+
+The package places the TypeScript worker under `typescript-worker/` and launches it with `node-runtime/bin/node`. Development uses Node 24 from `PATH` and the worker's locked compiler dependency.
 
 Every new module needs real fixture coverage for identities, language constructs, source ranges, unresolved semantics, test helpers, clone normalization, source-only operation, coverage mapping, cancellation, and repeatability. Unknown constructs and unresolved symbols must produce honest incompleteness rather than a verified score of 10.
 
