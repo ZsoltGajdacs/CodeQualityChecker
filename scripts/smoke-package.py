@@ -247,6 +247,28 @@ def verify_typescript(result):
                finding['locations'][0]['file'] == 'typescript/src/ui/App.tsx'
                for finding in families['code']['findings']), families['code']
     verify_typescript_dependencies(families['dependencies'])
+    verify_typescript_duplication(families['code'], families['duplication'])
+
+
+def verify_typescript_duplication(code, duplication):
+    module_files = {'typescript/src/modules/archiveRoutes.ts', 'typescript/src/modules/warehouseClearance.tsx'}
+    verify_typescript_module_metrics(code, duplication, module_files)
+    groups = [finding['locations'] for finding in duplication['findings'] if finding['rule'] == 'duplication.group']
+    assert all(location['file'] not in module_files for locations in groups for location in locations), groups
+    expected_clone = {('typescript/src/state/cloneLeft.ts', 1, 7), ('typescript/src/state/cloneRight.ts', 1, 7)}
+    assert any({(location['file'], location['startLine'], location['endLine']) for location in locations} == expected_clone
+               for locations in groups), groups
+
+
+def verify_typescript_module_metrics(code, duplication, module_files):
+    code_by_id = {entity['entityId']: entity for entity in code['entities']}
+    duplication_by_id = {entity['entityId']: entity for entity in duplication['entities']}
+    for file in sorted(module_files):
+        module_id = f'typescript:{file}'
+        complexity = code_by_id[module_id]['staticComplexity']
+        assert complexity['status'] == 'complete', complexity
+        assert code_by_id[module_id]['metrics'][f'executable:{module_id}#!module:complexity'] == 1
+        assert duplication_by_id[module_id]['metrics']['eligibleExecutables'] == 0, duplication_by_id[module_id]
 
 
 def verify_typescript_dependencies(dependencies):
