@@ -1,9 +1,9 @@
 ---
 name: check-uncommitted
-description: Check code quality in staged, unstaged, and untracked source changes with CQC.
+description: Run CQC's static review of staged, unstaged, and untracked changes. Returns static complexity, duplication, and Git-backed change hotspot assessments for touched code where available.
 ---
 
-# Check uncommitted code quality
+# Check uncommitted code quality statically
 
 Resolve the current Git repository's absolute root from the active workspace or working directory. This skill needs no arguments and always selects uncommitted changes.
 
@@ -12,26 +12,15 @@ Call the plugin's CQC MCP tool `check_uncommitted_changes_quality` using this re
 ```json
 {
   "request": {
-    "projectRoot": "/absolute/path/to/repository",
-    "execute": false
+    "projectRoot": "/absolute/path/to/repository"
   }
 }
 ```
 
-CQC selects staged, unstaged, and untracked source, applies normal exclusions, and scores constructs touched in the working-tree diff against `HEAD`. New files and rename destinations are reviewed in full. Report zero selected files as an empty uncommitted scope. If Git scope fails, report the failure. Keep the uncommitted scope in either case.
+CQC uses source, static configuration, and local Git history without running project restores, builds, or tests. It assesses constructs touched in the working-tree diff against `HEAD` after applying normal exclusions. New files and rename destinations are reviewed in full.
 
-Use `execute: true` only when the user explicitly requests execution and authorizes project-controlled restores, builds, and tests. An active check can take 10–15 minutes. Set `timeoutSeconds` to `1200` (20 minutes) in the initial request unless the user supplies a valid timeout. Honor any requested `configPath` accepted by the tool.
-
-```json
-{
-  "request": {
-    "projectRoot": "/absolute/path/to/repository",
-    "execute": true,
-    "timeoutSeconds": 1200
-  }
-}
-```
+The schema-v3 summary includes scored and unscored file counts where applicable, family statuses, diagnostic counts, and a report ID for paging. Honor any valid requested `configPath` or `timeoutSeconds`.
 
 If the server is unavailable, report the connection failure. If the server is connected but the tool is missing, report that the configured server may be out of date.
 
-Read [the shared review guidance](../review-report.md) before starting an active check and for report pagination and interpretation. Present the results without editing files unless the user requested improvements.
+Use [the shared review guidance](../review-report.md) for scope handling, report pagination, and interpretation. Present the results without editing files unless the user requested improvements.

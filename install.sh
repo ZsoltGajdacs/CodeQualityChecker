@@ -72,13 +72,51 @@ sys.exit(digest.hexdigest() != sys.argv[2].lower())
 PY
 }
 
-prepare_standalone_installer() {
-    local installers="$root/installers"
+tagged_skill_exists() {
+    local cache="$1" source="$2" file="$3" status
+    if [[ -d "$cache" ]]; then
+        [[ -f "$cache/$file" ]]
+        return
+    fi
+    status=$(curl "${curl_options[@]}" --head --output /dev/null --write-out '%{http_code}' "$source/$file") ||
+        [[ "$status" == 404 ]] || fail "Could not locate $file in $tag."
+    case "$status" in
+        200) return 0 ;;
+        404) return 1 ;;
+        *) fail "Unexpected response probing $file in $tag: HTTP $status." ;;
+    esac
+}
+
+release_skill_files() {
+    local cache="$1" source="$2"
+    local project_skill=plugins/skills/check-project/SKILL.md
+    local project_active=plugins/skills/check-project-active/SKILL.md
+    local uncommitted_active=plugins/skills/check-uncommitted-active/SKILL.md
+    if ! tagged_skill_exists "$cache" "$source" "$project_skill"; then
+        printf '%s\n' plugins/skills/cqc-review/SKILL.md
+        return
+    fi
+
+    printf '%s\n' "$project_skill" plugins/skills/check-uncommitted/SKILL.md plugins/skills/review-report.md
+    local active_count=0
+    if tagged_skill_exists "$cache" "$source" "$project_active"; then
+        active_count=$((active_count + 1))
+    fi
+    if tagged_skill_exists "$cache" "$source" "$uncommitted_active"; then
+        active_count=$((active_count + 1))
+    fi
+    case "$active_count" in
+        0) ;;
+        2) printf '%s\n' "$project_active" "$uncommitted_active" ;;
+        *) fail "Incomplete active check skills in $tag." ;;
+    esac
+}
+
+prepare_tagged_installer() {
+    local installers="$1"
     local staged_installer="$staging/installer"
     local source="https://raw.githubusercontent.com/ZsoltGajdacs/CodeQualityChecker/$tag"
-    local project_skill=plugins/skills/check-project/SKILL.md
-    local legacy_skill=plugins/skills/cqc-review/SKILL.md
-    local status file
+    local skill_files file
     local files=(
         scripts/install-plugin.sh
         scripts/install-plugin.py
@@ -89,19 +127,10 @@ prepare_standalone_installer() {
 
     installer_root="$installers/$tag"
     [[ ! -L "$installers" && ! -L "$installer_root" ]] || fail 'The plugin installer path contains a symbolic link.'
-    # The launcher on master can run before a release with the split skills is published.
-    if [[ -d "$installer_root" ]]; then
-        [[ -f "$installer_root/$legacy_skill" ]] && status=404 || status=200
-    else
-        status=$(curl "${curl_options[@]}" --silent --no-show-error --head \
-            --output /dev/null --write-out '%{http_code}' "$source/$project_skill") ||
-            [[ "$status" == 404 ]] || fail "Could not locate $project_skill in $tag."
-    fi
-    if [[ "$status" == 404 ]]; then
-        files+=("$legacy_skill")
-    else
-        files+=("$project_skill" plugins/skills/check-uncommitted/SKILL.md plugins/skills/review-report.md)
-    fi
+    skill_files=$(release_skill_files "$installer_root" "$source")
+    while IFS= read -r file; do
+        files+=("$file")
+    done <<< "$skill_files"
     if [[ -d "$installer_root" ]]; then
         for file in "${files[@]}"; do
             [[ -s "$installer_root/$file" ]] || fail "Missing plugin installer file: $installer_root/$file"
@@ -159,7 +188,6 @@ if "$standalone"; then
 else
     root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 fi
-installer_root="$root"
 release_dir="$root/dist/release"
 destination="$release_dir/$package"
 [[ ! -L "$root/dist" && ! -L "$release_dir" && ! -L "$destination" ]] || fail 'The release install path contains a symbolic link.'
@@ -194,7 +222,9 @@ tar -xzf "$staging/$archive" -C "$staging" || fail 'Could not extract the releas
     fail 'The release archive is missing the CQC executable.'
 
 if "$standalone"; then
-    prepare_standalone_installer
+    prepare_tagged_installer "$root/installers"
+else
+    prepare_tagged_installer "$root/dist/installers"
 fi
 if [[ -d "$destination" ]]; then
     mv "$destination" "$staging/previous"

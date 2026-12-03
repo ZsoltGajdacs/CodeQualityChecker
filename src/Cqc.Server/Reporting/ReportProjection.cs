@@ -4,28 +4,27 @@ namespace Cqc.Server.Reporting;
 
 internal static class ReportProjection
 {
-    public static ReportSummary Summary(object report, string id, DateTimeOffset expiry, string scope = "repository") => report switch
+    public static ReportSummary Summary(AnalysisResponse analysis, string id, DateTimeOffset expiry,
+        string? activeFollowUpTool) => new()
     {
-        AnalysisResponse analysis => new()
-        {
-            ReportId = id, ExpiresAt = expiry, SourceFingerprint = analysis.SourceFingerprint, HotspotHistory = analysis.HotspotHistory,
-            ConfigurationFingerprint = analysis.ConfigurationFingerprint, Scope = analysis.Scope,
-            FileCount = analysis.AnalyzedFiles.Length, ModuleCount = analysis.Modules.Length,
-            Families = analysis.Results.Select(family => Family(family, analysis.SourceOnly)).ToArray(),
-            Diagnostics = Counts(ReportDiagnostics.For(analysis).Select(row => row.Diagnostic)),
-            AnalysisNote = analysis.SourceOnly && analysis.SupportsProjectExecution
-                ? "Running with `execute: true` may reveal additional findings." : null,
-            RemainingDiagnosticGroups = Remaining(ReportDiagnostics.For(analysis).Select(row => row.Diagnostic)), Kind = "analysis"
-        },
-        InspectionResponse inspection => new()
-        {
-            ReportId = id, ExpiresAt = expiry, SourceFingerprint = inspection.Project.SourceFingerprint, Scope = scope,
-            FileCount = inspection.Project.SelectedFiles.Length, ModuleCount = inspection.Project.Modules.Length, Families = [],
-            Diagnostics = Counts(inspection.Project.Diagnostics.Concat(inspection.Prerequisites)),
-            RemainingDiagnosticGroups = Remaining(inspection.Project.Diagnostics.Concat(inspection.Prerequisites)), Kind = "inspection"
-        },
-        _ => throw new ArgumentException("Unsupported report type.")
+        ReportId = id, ExpiresAt = expiry, SourceFingerprint = analysis.SourceFingerprint, HotspotHistory = analysis.HotspotHistory,
+        ConfigurationFingerprint = analysis.ConfigurationFingerprint, Scope = analysis.Scope,
+        FileCount = analysis.AnalyzedFiles.Length, ModuleCount = analysis.Modules.Length,
+        Families = analysis.Results.Select(family => Family(family, analysis.SourceOnly)).ToArray(),
+        Diagnostics = Counts(ReportDiagnostics.For(analysis).Select(row => row.Diagnostic)),
+        AnalysisNote = activeFollowUpTool is null ? null : $"Running `{activeFollowUpTool}` may reveal additional findings.",
+        RemainingDiagnosticGroups = Remaining(ReportDiagnostics.For(analysis).Select(row => row.Diagnostic)), Kind = "analysis"
     };
+
+    public static ReportSummary Summary(InspectionResponse inspection, string id, DateTimeOffset expiry,
+        string scope) => new()
+    {
+        ReportId = id, ExpiresAt = expiry, SourceFingerprint = inspection.Project.SourceFingerprint, Scope = scope,
+        FileCount = inspection.Project.SelectedFiles.Length, ModuleCount = inspection.Project.Modules.Length, Families = [],
+        Diagnostics = Counts(inspection.Project.Diagnostics.Concat(inspection.Prerequisites)),
+        RemainingDiagnosticGroups = Remaining(inspection.Project.Diagnostics.Concat(inspection.Prerequisites)), Kind = "inspection"
+    };
+
     private static FamilySummary Family(FamilyResult family, bool sourceOnly)
     {
         var staticOnly = sourceOnly && family.Family == "code";

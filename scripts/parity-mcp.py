@@ -217,7 +217,7 @@ def run_case(sessions, case, root, tools):
     before = fingerprint_checkout(root)
     for name in tools:
         arguments = {'projectRoot': str(root)}
-        if name != 'check_hotspots':
+        if name not in SMOKE.FIXED_REVIEW_TOOLS | {'check_hotspots'}:
             arguments['execute'] = False
         compare_tool(sessions, case, name, arguments)
     if case == 'mixed' and 'inspect_project' in tools:
@@ -242,6 +242,8 @@ def compare_inspection_scopes(sessions, root):
 
 def compare_catalogs(sessions, selected_tools):
     selected = set(selected_tools or TOOLS) | {PAGE_TOOL}
+    if not selected_tools:
+        selected |= SMOKE.ACTIVE_REVIEW_TOOLS
     catalogs = [tool_catalog(session) for session in sessions]
     validate_catalog('reference', catalogs[0], selected)
     validate_catalog('candidate', catalogs[1], selected)

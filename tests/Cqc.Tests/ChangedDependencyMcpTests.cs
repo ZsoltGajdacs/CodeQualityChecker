@@ -87,8 +87,8 @@ public sealed class ChangedDependencyMcpTests
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         await using var client = await McpTests.Connect(timeout.Token);
-        var changed = await Dependencies(client, "check_uncommitted_changes_quality",
-            new { projectRoot = workspace.Root, execute = true }, timeout.Token);
+        var changed = await Dependencies(client, "check_uncommitted_changes_quality_active",
+            new { projectRoot = workspace.Root }, timeout.Token);
         var finding = Assert.Single(changed.GetProperty("findings").EnumerateArray());
         Assert.Equal("dependencies.cycle", finding.GetProperty("rule").GetString());
         Assert.Equal(touched, Locations(finding));

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import subprocess
 import tempfile
 import threading
@@ -13,8 +14,9 @@ import time
 
 TOOLS = {'inspect_project', 'check_code_quality', 'check_test_quality',
          'check_duplication', 'check_dependencies', 'check_hotspots', 'check_all', 'get_report_page',
-         'check_uncommitted_changes_quality'}
-SKILLS = {'check-project', 'check-uncommitted'}
+         'check_uncommitted_changes_quality', 'check_code_quality_active',
+         'check_uncommitted_changes_quality_active'}
+SKILLS = {'check-project', 'check-uncommitted', 'check-project-active', 'check-uncommitted-active'}
 
 
 def command(arguments, environment, cwd):
@@ -128,7 +130,8 @@ def verify_claude(packages, root, cwd):
     assert installed['enabled'] and installed['version'] == packaged_version(packages, 'claude'), installed
     assert 'cqc' in installed['mcpServers'], installed
     details = command(['claude', 'plugin', 'details', 'cqc@cqc-local-claude'], environment, cwd)
-    assert all(name in details for name in SKILLS) and 'cqc-review' not in details, details
+    skills = re.search(r'^\s*Skills \(\d+\)[ \t]+([^\n]+)$', details, re.MULTILINE)
+    assert skills and set(re.findall(r'[\w-]+', skills[1])) == SKILLS, details
     health = command(['claude', 'mcp', 'list'], environment, cwd)
     assert 'plugin:cqc:cqc:' in health and 'Connected' in health, health
     return {'client': version, 'pluginVersion': installed['version'],

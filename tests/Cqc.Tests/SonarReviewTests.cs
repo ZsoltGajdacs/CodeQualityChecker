@@ -30,7 +30,7 @@ public sealed class SonarReviewTests
 
         await using var client = await McpTests.Connect(timeout.Token);
         var sourceOnly = await McpTests.Read(client, "check_uncommitted_changes_quality",
-            new { projectRoot = workspace.Root, execute = false }, timeout.Token);
+            new { projectRoot = workspace.Root }, timeout.Token);
         Assert.DoesNotContain(sourceOnly.GetProperty("families").EnumerateArray(), IsSonar);
         var cached = await McpTests.Read(client, "check_all",
             new { projectRoot = workspace.Root, execute = false }, timeout.Token);
@@ -39,13 +39,16 @@ public sealed class SonarReviewTests
         var request = new { projectRoot = workspace.Root, execute = true };
         var duplication = await McpTests.Read(client, "check_duplication", request, timeout.Token);
         Assert.DoesNotContain(duplication.GetProperty("families").EnumerateArray(), IsSonar);
-        var changed = await McpTests.Read(client, "check_uncommitted_changes_quality", request, timeout.Token);
+        var changed = await McpTests.Read(client, "check_uncommitted_changes_quality_active",
+            new { projectRoot = workspace.Root }, timeout.Token);
         var changedPage = await McpTests.Read(client, "get_report_page",
             new { reportId = McpTests.ReportId(changed), section = "findings", family = "sonar" }, timeout.Token);
         var changedViolations = ChangedExpressionViolations(changedPage.GetProperty("items"));
         Assert.Equal([("added.tsx", 2), ("tracked.ts", 5)], changedViolations.Select(Position));
 
-        var repository = await McpTests.Read(client, "check_all", request, timeout.Token);
+        var repository = await McpTests.Read(client, "check_code_quality_active",
+            new { projectRoot = workspace.Root }, timeout.Token);
+        Assert.Equal("repository", repository.GetProperty("scope").GetString());
         var raw = await McpTests.Raw(client, McpTests.ReportId(repository), timeout.Token);
         var family = Assert.Single(raw.GetProperty("results").EnumerateArray(), IsSonar);
         Assert.Empty(family.GetProperty("entities").EnumerateArray());
@@ -73,8 +76,8 @@ public sealed class SonarReviewTests
             """);
         await ChangedScopeTests.Initialize(workspace);
         await using var client = await McpTests.Connect(timeout.Token);
-        var summary = await McpTests.Read(client, "check_code_quality",
-            new { projectRoot = workspace.Root, execute = true }, timeout.Token);
+        var summary = await McpTests.Read(client, "check_code_quality_active",
+            new { projectRoot = workspace.Root }, timeout.Token);
         var family = Assert.Single(summary.GetProperty("families").EnumerateArray(), IsSonar);
         Assert.True(family.GetProperty("findingCount").GetInt32() > 0);
         Assert.False(family.TryGetProperty("scores", out _));

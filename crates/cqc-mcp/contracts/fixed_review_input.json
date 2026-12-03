@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "properties": {
+    "request": {
+      "type": "object",
+      "properties": {
+        "projectRoot": { "type": "string" },
+        "configPath": { "type": ["string", "null"] },
+        "timeoutSeconds": { "type": "integer" }
+      },
+      "required": ["projectRoot"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["request"]
+}

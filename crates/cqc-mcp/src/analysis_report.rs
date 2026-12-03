@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::{TARGET, diagnostics};
 
-pub(super) fn project(raw: &Value, supports_execution: bool) -> (ReportArtifact, Value) {
+pub(super) fn project(raw: &Value, active_followup: Option<&str>) -> (ReportArtifact, Value) {
     let source_only = raw["sourceOnly"].as_bool().unwrap_or(false);
     let diagnostics = report_diagnostics(raw);
     let (counts, remaining) = diagnostics::counts(diagnostics.iter().map(|(_, item)| *item));
@@ -26,9 +26,9 @@ pub(super) fn project(raw: &Value, supports_execution: bool) -> (ReportArtifact,
     if let Some(history) = raw.get("hotspotHistory") {
         summary["hotspotHistory"] = history.clone();
     }
-    if source_only && supports_execution {
+    if let Some(tool) = active_followup {
         summary["analysisNote"] =
-            json!("Running with `execute: true` may reveal additional findings.");
+            json!(format!("Running `{tool}` may reveal additional findings."));
     }
 
     let mut rows = Vec::new();

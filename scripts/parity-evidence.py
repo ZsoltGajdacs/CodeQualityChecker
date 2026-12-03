@@ -33,12 +33,15 @@ INVALID_EVIDENCE = {'execution_failed', 'coverage_invalid', 'evidence_invalid', 
                     'metadata-stale', 'metadata-unreadable'}
 
 
-def report(session, root, timeout, execute):
+def cached_report(session, root, timeout):
     return PARITY.capture(session, 'check_all', {
         'projectRoot': str(root),
         'timeoutSeconds': timeout,
-        'execute': execute,
     })
+
+
+def active_report(session, tool, root, timeout):
+    return PARITY.capture(session, tool, {'projectRoot': str(root), 'timeoutSeconds': timeout})
 
 
 def assert_usable_coverage(case, label, captured):
@@ -91,7 +94,7 @@ def tracked_sources(root):
 def cached_pair(sessions, case, label, root, timeout):
     archive = (root / ARCHIVE).read_bytes()
     configuration = (root / PROJECT_CONFIG).read_bytes()
-    reference, candidate = [report(session, root, timeout, False) for session in sessions]
+    reference, candidate = [cached_report(session, root, timeout) for session in sessions]
     PARITY.compare_at(f'{case}/{label}', reference, candidate)
     assert_usable_coverage(case, label, reference)
     assert_unchanged_artifacts(case, label, root, archive, configuration)
@@ -111,7 +114,7 @@ def verify_stale(sessions, case, root, timeout, current):
     with source.open('a', encoding='utf-8') as stream:
         stream.write('\n// Public evidence parity fixture source revision\n')
     before = tracked_sources(root)
-    reference, candidate = [report(session, root, timeout, False) for session in sessions]
+    reference, candidate = [cached_report(session, root, timeout) for session in sessions]
     PARITY.compare_at(f'{case}/stale', reference, candidate)
     raw = reference['raw']
     if raw['sourceFingerprint'] == current['raw']['sourceFingerprint'] or scored_coverage(raw):
@@ -131,20 +134,39 @@ def retarget_csharp(root, framework):
     PARITY.git(root, 'commit', '--amend', '--no-edit', '-q')
 
 
+def verify_active_changes(sessions, case, root, timeout):
+    _, _, source_path = FIXTURES[case]
+    path = root / source_path
+    source = path.read_text(encoding='utf-8')
+    original = 'return value + 1;'
+    assert source.count(original) == 1, source_path
+    path.write_text(source.replace(original, 'return 1 + value;'), encoding='utf-8')
+    before = tracked_sources(root)
+    tool = 'check_uncommitted_changes_quality_active'
+    reference, candidate = [active_report(session, tool, root, timeout) for session in sessions]
+    PARITY.compare_at(f'{case}/active changes', reference, candidate)
+    assert_usable_coverage(case, 'active changes', candidate)
+    assert candidate['raw']['scope'] == 'changed', candidate['raw']['scope']
+    assert candidate['raw']['analyzedFiles'] == [source_path], candidate['raw']['analyzedFiles']
+    assert tracked_sources(root) == before, f'{case}: active changes modified fixture source'
+
+
 def verify_case(sessions, case, root, arguments):
     PARITY.copy_case(case, root)
     if case == 'csharp' and arguments.dotnet_framework:
         retarget_csharp(root, arguments.dotnet_framework)
     timeout = arguments.timeout_seconds
     before = tracked_sources(root)
+    verify_clean_changes(sessions, root, timeout)
     print(f'{case}: executing reference host', flush=True)
-    reference = report(sessions[0], root, timeout, True)
+    reference = active_report(sessions[0], 'check_code_quality_active', root, timeout)
     assert_usable_coverage(case, 'reference execution', reference)
+    assert reference['raw']['scope'] == 'repository', reference['raw']['scope']
     first_bundle = read_bundle(case, root, reference)
     first_cached = cached_pair(sessions, case, 'reference evidence reused', root, timeout)
 
     print(f'{case}: executing candidate host', flush=True)
-    candidate = report(sessions[1], root, timeout, True)
+    candidate = active_report(sessions[1], 'check_code_quality_active', root, timeout)
     assert_usable_coverage(case, 'candidate execution', candidate)
     PARITY.compare_at(f'{case}/execution', reference, candidate)
     PARITY.compare_at(f'{case}/bundle', first_bundle, read_bundle(case, root, candidate))
@@ -153,7 +175,16 @@ def verify_case(sessions, case, root, arguments):
     if tracked_sources(root) != before:
         raise AssertionError(f'{case}: execution changed fixture source or declared build inputs')
     verify_stale(sessions, case, root, timeout, candidate_cached)
-    print(f'PASS {case}: execution, published evidence, cached reuse in both directions, and stale inputs', flush=True)
+    verify_active_changes(sessions, case, root, timeout)
+    print(f'PASS {case}: active project and changes, published evidence, cached reuse, and stale inputs', flush=True)
+
+
+def verify_clean_changes(sessions, root, timeout):
+    tool = 'check_uncommitted_changes_quality_active'
+    for session in sessions:
+        summary = active_report(session, tool, root, timeout)['reply']['structuredContent']
+        assert summary['scope'] == 'changed' and summary['fileCount'] == 0, summary
+        assert not summary['families'] and not (root / ARCHIVE).exists(), summary
 
 
 def run(arguments):
@@ -167,7 +198,7 @@ def run(arguments):
                                             timeout=arguments.timeout_seconds + 20)
             cleanup.callback(session.close)
             sessions.append(session)
-        PARITY.compare_catalogs(sessions, ['check_all'])
+        PARITY.compare_catalogs(sessions, ['check_all', *sorted(PARITY.SMOKE.ACTIVE_REVIEW_TOOLS)])
         workspace = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix='cqc-evidence-parity-'))).resolve()
         for case in dict.fromkeys(arguments.case or FIXTURES):
             verify_case(sessions, case, workspace / case, arguments)

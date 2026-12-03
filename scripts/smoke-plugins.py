@@ -33,7 +33,8 @@ def verify_client(marketplace, root):
     plugin = marketplace / 'plugins/cqc'
     canonical = ROOT / 'plugins/skills'
     packaged = plugin / 'skills'
-    paths = {'check-project/SKILL.md', 'check-uncommitted/SKILL.md', 'review-report.md'}
+    paths = {'check-project/SKILL.md', 'check-uncommitted/SKILL.md', 'review-report.md',
+             'check-project-active/SKILL.md', 'check-uncommitted-active/SKILL.md'}
     assert {str(path.relative_to(packaged)) for path in packaged.rglob('*') if path.is_file()} == paths
     for path in paths:
         assert (packaged / path).read_bytes() == (canonical / path).read_bytes(), path
@@ -62,7 +63,7 @@ def run(output):
         for client in ('claude', 'codex'):
             verify_client(output / client, root)
             assert SMOKE['digest_sources'](root) == original, 'Source-only analysis changed fixtures'
-            print(f'PASS: {client}: nine real tools, bounded pages, Java/C#/TypeScript, unchanged inputs')
+            print(f'PASS: {client}: eleven tools discovered, bounded static reports, unchanged inputs')
 
 
 if __name__ == '__main__':
