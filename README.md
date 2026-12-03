@@ -2,7 +2,9 @@
 
 A local MCP server for deterministic Java, C#, TypeScript, and React code reviews.
 
-## Install on macOS Apple Silicon
+## Install on macOS and Linux
+
+The installer supports macOS on Apple Silicon and Linux x86-64 on Ubuntu 24.04 LTS.
 
 Copy this command into your terminal:
 
@@ -11,7 +13,7 @@ cqc_installer=$(curl -fsSL https://raw.githubusercontent.com/ZsoltGajdacs/CodeQu
   /bin/bash -c "$cqc_installer" cqc-install --standalone
 ```
 
-Choose `1` for Claude Code, `2` for Codex, or `1 2` for both. The installer verifies the latest GitHub release and installs CQC and its two check skills. You need Python 3.9+ and the selected client CLIs on `PATH`. Run the same command to update, then restart the selected clients. [View the installer](install.sh) · [Installation options](docs/plugins.md)
+Choose `1` for Claude Code, `2` for Codex, or `1 2` for both. The installer verifies the platform's archive from the latest GitHub release and installs CQC and its two check skills. You need Git, Python 3.9 or later, and the selected client CLIs on `PATH`. Run the same command to update, then restart the selected clients. [View the installer](install.sh) · [Installation options](docs/plugins.md)
 
 ## Use CQC
 

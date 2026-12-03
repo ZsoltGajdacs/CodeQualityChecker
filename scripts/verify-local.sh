@@ -91,8 +91,7 @@ run 'Smoke-test the Rust package with network access blocked' \
     python3 scripts/smoke-package.py "$rust_package"
 
 run 'Run Java worker tests' python3 java-worker/test_worker.py
-run 'Restore TypeScript worker dependencies' \
-    npm ci --prefix typescript-worker --ignore-scripts --no-audit --no-fund
+(cd typescript-worker && run 'Restore TypeScript worker dependencies' npm ci --ignore-scripts --no-audit --no-fund)
 run 'Run TypeScript worker tests' npm test --prefix typescript-worker
 # The .NET 10 Source Link task rejects SHA-256 Git commit IDs.
 run 'Run the .NET reference suite' \

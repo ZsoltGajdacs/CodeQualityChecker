@@ -2,7 +2,16 @@
   "schemaVersion": "1",
   "nodeRuntime": {
     "version": "24.22.3",
-    "sha256": "1d64136c8a43d648d1b3bad10797a4c995b1ca032d2bde8799de43b37f058fe5"
+    "platforms": {
+      "osx-arm64": {
+        "archivePlatform": "darwin-arm64",
+        "sha256": "1d64136c8a43d648d1b3bad10797a4c995b1ca032d2bde8799de43b37f058fe5"
+      },
+      "linux-x64": {
+        "archivePlatform": "linux-x64",
+        "sha256": "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb"
+      }
+    }
   },
   "upstreams": [
     {
@@ -33,41 +42,80 @@
   "analyzerRuntime": {
     "vendor": "JetBrains s.r.o.",
     "version": "25.0.2+10-b300.57",
-    "architecture": "aarch64",
-    "releaseSha256": "16a21383c65a6eb8a34cd6378f3ca1251bb295e66135d9eaa7b6a3450012c790",
     "source": "https://github.com/JetBrains/JetBrainsRuntime",
-    "modules": {
-      "java.base": "f889525b581ef448361dc936f84d08492ef1fbc7041ad579fb61634d3c424c05",
-      "java.compiler": "fc6afbf544fc4dc475d423f72eb4482ef6fce3fed821376aae8b66bdac4c0bfb",
-      "java.datatransfer": "fc94e614ac38e16bef9bf2421e624485b1cc3867a5d8e13adb7d8c723c7bdf1e",
-      "java.desktop": "81f51b73f6f61492296d628d5a66cdef742e8fd86249678352c3594ff8a081af",
-      "java.instrument": "00c882c9297efc9324a7708be981b9649d3bfa46fcfd9ee7e0cac12ad4462f3a",
-      "java.logging": "633a5a2dce4135ff1f3db6fb271d152079f8bac63dd98b1a0fedd6809a9d000e",
-      "java.management": "a67a00ac5c44989c3418f58fc09ce19a4bd5701956b7b29250f81241ea9b6e9d",
-      "java.management.rmi": "4c014cc9f85382ea64b8f84384616da92f09cbec84018425d59065c6fda78f18",
-      "java.naming": "02126f84b1a2fd808c40d3c2d34215eaf3db7f61daa1b82b578307cdba25c5d4",
-      "java.net.http": "5653211e0ff0bd40b6e0e4ebd66fcd5cacd6c5a70e44e032ccf7ad115712f40a",
-      "java.prefs": "fb34f2b694352d896483fba7e77b771964480db0fc414ce7210ee76ce33d1f0b",
-      "java.rmi": "b604cbb3feece321228f36a0cb710cf92c0ac73e505fc146bd4817d011cb8b36",
-      "java.scripting": "61dc320c566a12d697152b480314a351cc1677f7cd062292b610b4e01b2da98d",
-      "java.se": "38433f138ca8fbc3523498c0892f7d3d9fbc58b8f71d85d29a4e828eff694c53",
-      "java.security.jgss": "e7b0ca2136888732ea74655f80fe64ea0381ca9fcadf84e57840c862f9da633c",
-      "java.security.sasl": "c7c6eac3e143b76eec959251caa925762184fb49be75cbbef9bbc29c89ad139d",
-      "java.sql": "ef370cb091e7e63666d9b1c2702c46a48be4b32faca8cb740a90347acb1deb65",
-      "java.sql.rowset": "3a2d686fed18452ae77e5784edc3f52780f28f28b71339fec82502bfd3b9e634",
-      "java.transaction.xa": "0e0f8834090ff512fd016e918580fe8e43c46b8e04684b300016fdf5e59097e0",
-      "java.xml": "f88ffa7d479276d942c5ec78f94a7011bf2aac931559c9c9218c22644cd9baa2",
-      "java.xml.crypto": "1c4f18725cef8dba5b4256823018af0037f7984a4582b4f517601f6bfd759309",
-      "jdk.compiler": "fde917a1373a8756edfff4af8985368009be8a9c1b7a828ef597c470a132b0cc",
-      "jdk.internal.opt": "65ae3e3e4091a0072a4b178ea60dc4bdaee9629e3cbd6e52e023ec4ef0df8ddb",
-      "jdk.unsupported": "849820e960f528232e7ca0fc4209af674c8c1621e070ff9ef300c9561aaa4c28",
-      "jdk.zipfs": "05fc235574520713c9d7fbccbaa7de0dd09ca3b84f0e20fc56354010aaa4274e"
-    },
     "rootModules": [
       "java.se",
       "jdk.compiler",
       "jdk.unsupported"
-    ]
+    ],
+    "platforms": {
+      "osx-arm64": {
+        "archive": "jbrsdk_jcef-25.0.2-osx-aarch64-b300.57.tar.gz",
+        "archiveSha512": "72a4cd19d18dae268f9d2b6046a08c9367aba80484554d2bb9aa9399037bf2c91b92333bf4e2955c943d74f6b4cf16be2a1c72333642a0273e1ee40d03c4f80f",
+        "architecture": "aarch64",
+        "releaseSha256": "16a21383c65a6eb8a34cd6378f3ca1251bb295e66135d9eaa7b6a3450012c790",
+        "modules": {
+          "java.base": "f889525b581ef448361dc936f84d08492ef1fbc7041ad579fb61634d3c424c05",
+          "java.compiler": "fc6afbf544fc4dc475d423f72eb4482ef6fce3fed821376aae8b66bdac4c0bfb",
+          "java.datatransfer": "fc94e614ac38e16bef9bf2421e624485b1cc3867a5d8e13adb7d8c723c7bdf1e",
+          "java.desktop": "81f51b73f6f61492296d628d5a66cdef742e8fd86249678352c3594ff8a081af",
+          "java.instrument": "00c882c9297efc9324a7708be981b9649d3bfa46fcfd9ee7e0cac12ad4462f3a",
+          "java.logging": "633a5a2dce4135ff1f3db6fb271d152079f8bac63dd98b1a0fedd6809a9d000e",
+          "java.management": "a67a00ac5c44989c3418f58fc09ce19a4bd5701956b7b29250f81241ea9b6e9d",
+          "java.management.rmi": "4c014cc9f85382ea64b8f84384616da92f09cbec84018425d59065c6fda78f18",
+          "java.naming": "02126f84b1a2fd808c40d3c2d34215eaf3db7f61daa1b82b578307cdba25c5d4",
+          "java.net.http": "5653211e0ff0bd40b6e0e4ebd66fcd5cacd6c5a70e44e032ccf7ad115712f40a",
+          "java.prefs": "fb34f2b694352d896483fba7e77b771964480db0fc414ce7210ee76ce33d1f0b",
+          "java.rmi": "b604cbb3feece321228f36a0cb710cf92c0ac73e505fc146bd4817d011cb8b36",
+          "java.scripting": "61dc320c566a12d697152b480314a351cc1677f7cd062292b610b4e01b2da98d",
+          "java.se": "38433f138ca8fbc3523498c0892f7d3d9fbc58b8f71d85d29a4e828eff694c53",
+          "java.security.jgss": "e7b0ca2136888732ea74655f80fe64ea0381ca9fcadf84e57840c862f9da633c",
+          "java.security.sasl": "c7c6eac3e143b76eec959251caa925762184fb49be75cbbef9bbc29c89ad139d",
+          "java.sql": "ef370cb091e7e63666d9b1c2702c46a48be4b32faca8cb740a90347acb1deb65",
+          "java.sql.rowset": "3a2d686fed18452ae77e5784edc3f52780f28f28b71339fec82502bfd3b9e634",
+          "java.transaction.xa": "0e0f8834090ff512fd016e918580fe8e43c46b8e04684b300016fdf5e59097e0",
+          "java.xml": "f88ffa7d479276d942c5ec78f94a7011bf2aac931559c9c9218c22644cd9baa2",
+          "java.xml.crypto": "1c4f18725cef8dba5b4256823018af0037f7984a4582b4f517601f6bfd759309",
+          "jdk.compiler": "fde917a1373a8756edfff4af8985368009be8a9c1b7a828ef597c470a132b0cc",
+          "jdk.internal.opt": "65ae3e3e4091a0072a4b178ea60dc4bdaee9629e3cbd6e52e023ec4ef0df8ddb",
+          "jdk.unsupported": "849820e960f528232e7ca0fc4209af674c8c1621e070ff9ef300c9561aaa4c28",
+          "jdk.zipfs": "05fc235574520713c9d7fbccbaa7de0dd09ca3b84f0e20fc56354010aaa4274e"
+        }
+      },
+      "linux-x64": {
+        "archive": "jbrsdk_jcef-25.0.2-linux-x64-b300.57.tar.gz",
+        "archiveSha512": "9ff2059238ccb62a22f8d594d50075d37533bb10e8955463b9149977921c536ca7cfcc52e11583034a014b6193c64f796d8d6361c95e3a0c38f8195a4fbb0e6e",
+        "architecture": "x86_64",
+        "releaseSha256": "6f086069200d9fd930a573a8dea2446d9eb16596de607128085119e26dffaea5",
+        "modules": {
+          "java.base": "333ef5ee98868903953e5cb785a212db33685a054e7fa086f65ee5f0cc617c68",
+          "java.compiler": "cfcb2e2fbf7cd8b91d7b0882b4e0a366ec987ff775ae7bda4d66de3011604077",
+          "java.datatransfer": "aee966045e721a31f829e4b17da74f142039e7ee81942fb19683dea5eb59a12f",
+          "java.desktop": "4b345704a2cea6a5843973795e2608a84fc17fd5501f917e92b6d85bd1ef5391",
+          "java.instrument": "0a4a82d9bec2476e6d0c9fc03c0eb40e534f621a752a7849a6f1789dc3849ee6",
+          "java.logging": "fd6d4d71b52a1b7392cc05b6e15573b48b3191a2d748a01d9c93fc65b9b366cd",
+          "java.management": "51980909f51ddb9eb394834f7b50ecced2b7aaf0871b0dee381c082b601ce66d",
+          "java.management.rmi": "3faf0455f4ac73566fd4a6c050eaaf2d72040bbbc9e2f95f2ab16bc48988784c",
+          "java.naming": "f2c25905204bf01e56d1ea30443737498d129b80c5c6cda756e8519c8de3e6c8",
+          "java.net.http": "22f4975bd017d5a1f9494832c42bfe8cb4a7dce82a93358a8c6f2fa491f97b3e",
+          "java.prefs": "29c1772d74f2e8e07c9c6b8906fb98bc25d3da6aa9e53bb8e6c70d865a332aee",
+          "java.rmi": "6df12885d6c03a61b795caf60739969b0df5ad1e31c62e57ad6b4cfbe10a9aca",
+          "java.scripting": "c311c4cf68e93f5106404bdda61b1025ac48cca3f1dbc7c860b164dc6d9373b8",
+          "java.se": "20bb54507374632351807e24fddcaa31af3333e38494ce059049d2388be7a98a",
+          "java.security.jgss": "9d62e1c8514a1410eb39feec9a193d374593558b918ab023f94ba36f52e7868a",
+          "java.security.sasl": "aaead355a685a6b5630a013d8c0ec446ee6620a06fc9bfd99ad60d58b5148dd4",
+          "java.sql": "a8352abfbab49cd30412886b876945bd14afbc1f3ef034944306f637755b1466",
+          "java.sql.rowset": "56ae7f264105d97f89f4c119abeb24b1c1ba6c810c1d0a38fbb39ff01b024325",
+          "java.transaction.xa": "bc1bbc53ec8a6287ed3b4166edc062b219b873eff5c85971a691b184ee890733",
+          "java.xml": "641069a33d1ac9d3356b454cf5187e34044a116abb14b2380f293360df1175fc",
+          "java.xml.crypto": "21420d3cb70a66faa654932f28577f8884766d4cab14c332312fa03780e0ade5",
+          "jdk.compiler": "ca10ea94eb1af3fbda17e0d89709a93dc9d535538104ceb03d772817e3432e20",
+          "jdk.internal.opt": "1dfbb8cce0b044a1337e5c6fd89ffad77c38c83b099571ac05bbbc6a71993007",
+          "jdk.unsupported": "e296f456de6d8a0f77c1b9cd7397ab2d38a92f71f5842b025f847dbb26e26551",
+          "jdk.zipfs": "23a9b6e637076af6b251f6f84bbef66a4c5f0cb556e172bc7b51dc604baddf7a"
+        }
+      }
+    }
   },
   "sdkLicenseSources": {
     "repository": "https://github.com/modelcontextprotocol/csharp-sdk",

@@ -9,9 +9,10 @@ import tarfile
 import urllib.request
 
 
-def stage(output, scratch):
+def stage(rid, output, scratch):
     lock = json.loads(Path('upstream.lock.json').read_text())['nodeRuntime']
-    release = f"node-v{lock['version']}-darwin-arm64"
+    platform = lock['platforms'][rid]
+    release = f"node-v{lock['version']}-{platform['archivePlatform']}"
     name = f'{release}.tar.xz'
     provided = os.environ.get('CQC_NODE_ARCHIVE')
     archive = Path(provided or scratch / name)
@@ -20,7 +21,7 @@ def stage(output, scratch):
         with urllib.request.urlopen(url, timeout=60) as response, archive.open('wb') as destination:
             shutil.copyfileobj(response, destination)
     with archive.open('rb') as source:
-        if sha256(source) != lock['sha256']:
+        if sha256(source) != platform['sha256']:
             raise SystemExit(f'{name} does not match upstream.lock.json')
         source.seek(0)
         with tarfile.open(fileobj=source, mode='r:xz') as distribution:
@@ -46,4 +47,4 @@ def install(archive, name, destination, mode):
 
 
 if __name__ == '__main__':
-    stage(*map(Path, sys.argv[1:]))
+    stage(sys.argv[1], *map(Path, sys.argv[2:]))

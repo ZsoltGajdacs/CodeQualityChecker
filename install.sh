@@ -36,6 +36,42 @@ cleanup() {
     rm -rf -- "$staging"
 }
 
+standalone_root() {
+    local home data_root parent
+    home=$(CDPATH='' cd -- "$HOME" && pwd -P) || fail 'Could not locate the home directory.'
+    case "$package" in
+        cqc-osx-arm64) data_root="$home/Library/Application Support" ;;
+        cqc-linux-x64)
+            case "${XDG_DATA_HOME:-}" in
+                /*) data_root="$XDG_DATA_HOME" ;;
+                *) data_root="$home/.local/share" ;;
+            esac ;;
+    esac
+
+    parent="$data_root/CodeQualityChecker"
+    while [[ -n "$parent" ]]; do
+        [[ ! -L "$parent" ]] || fail 'The application data path contains a symbolic link.'
+        parent="${parent%/*}"
+    done
+    printf '%s\n' "$data_root/CodeQualityChecker"
+}
+
+verify_checksum() {
+    local archive_path="$1" expected
+    read -r expected _ < "$archive_path.sha256" || fail 'Could not read the release checksum.'
+    [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || fail 'Invalid release checksum.'
+    python3 - "$archive_path" "$expected" <<'PY' || fail 'The archive checksum does not match the release checksum.'
+import hashlib
+import sys
+
+digest = hashlib.sha256()
+with open(sys.argv[1], 'rb') as archive:
+    for block in iter(lambda: archive.read(1024 * 1024), b''):
+        digest.update(block)
+sys.exit(digest.hexdigest() != sys.argv[2].lower())
+PY
+}
+
 prepare_standalone_installer() {
     local installers="$root/installers"
     local staged_installer="$staging/installer"
@@ -103,28 +139,27 @@ if ! target=$(select_clients); then
     exit 0
 fi
 
-[[ $(uname -sm) == 'Darwin arm64' ]] || fail 'The published release requires macOS on Apple Silicon.'
+case "$(uname -sm)" in
+    'Darwin arm64') package=cqc-osx-arm64; platform='macOS Apple Silicon' ;;
+    'Linux x86_64') package=cqc-linux-x64; platform='Linux x86-64' ;;
+    *) fail 'The published release requires macOS on Apple Silicon or Linux on x86-64.' ;;
+esac
 if [[ $target == both ]]; then
     clients=(claude codex)
 else
     clients=("$target")
 fi
-for command in "${clients[@]}" curl python3 shasum tar; do
+for command in "${clients[@]}" curl python3 tar; do
     command -v "$command" >/dev/null || fail "Required command not found: $command"
 done
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || fail 'Python 3.9 or later is required.'
 
 if "$standalone"; then
-    home=$(CDPATH='' cd -- "$HOME" && pwd -P)
-    application_support="$home/Library/Application Support"
-    root="$application_support/CodeQualityChecker"
-    [[ ! -L "$home/Library" && ! -L "$application_support" && ! -L "$root" ]] ||
-        fail 'The application support path contains a symbolic link.'
+    root=$(standalone_root)
 else
     root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 fi
 installer_root="$root"
-package=cqc-osx-arm64
 release_dir="$root/dist/release"
 destination="$release_dir/$package"
 [[ ! -L "$root/dist" && ! -L "$release_dir" && ! -L "$destination" ]] || fail 'The release install path contains a symbolic link.'
@@ -147,16 +182,13 @@ tag=${latest#"$releases/tag/"}
     fail 'GitHub did not return a versioned release.'
 
 archive="$package.tar.gz"
-printf 'Downloading CQC %s for macOS Apple Silicon.\n' "$tag"
+printf 'Downloading CQC %s for %s.\n' "$tag" "$platform"
 for asset in "$archive" "$archive.sha256"; do
     curl "${curl_options[@]}" --output "$staging/$asset" "$releases/download/$tag/$asset" ||
         fail "Could not download $asset from $tag."
 done
 
-checksum=$(shasum -a 256 "$staging/$archive")
-read -r expected _ < "$staging/$archive.sha256" || fail 'Could not read the release checksum.'
-[[ "$expected" =~ ^[[:xdigit:]]{64}$ && "${checksum%% *}" == "$expected" ]] ||
-    fail 'The archive checksum does not match the release checksum.'
+verify_checksum "$staging/$archive"
 tar -xzf "$staging/$archive" -C "$staging" || fail 'Could not extract the release archive.'
 [[ -f "$staging/$package/cqc" && -x "$staging/$package/cqc" && ! -L "$staging/$package/cqc" ]] ||
     fail 'The release archive is missing the CQC executable.'
