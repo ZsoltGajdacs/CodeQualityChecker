@@ -14,10 +14,9 @@ internal sealed record SourceOptions(CSharpParseOptions ParseOptions, bool Impli
     public string[] ReferenceProblems { get; init; } = [];
     public bool Complete => Diagnostics.Length == 0;
 
-    public static SourceOptions Read(ProjectSnapshot snapshot, ProjectModule? project, ProjectOwnership ownership)
+    public static SourceOptions FromSettings(StaticProjectSettings settings, ProjectModule? project, bool ambiguous)
     {
-        var settings = StaticProjectSettings.Read(snapshot, project);
-        if (ownership.IsAmbiguous(project))
+        if (ambiguous)
             settings.Problems.Add("Multiple projects share this source directory; analyze an unambiguous module configuration for verified scores.");
         if (project is { Supported: false })
             settings.Problems.Add("Project compilation settings are unavailable for " + project.Integration + ".");

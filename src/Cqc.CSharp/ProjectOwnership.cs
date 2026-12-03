@@ -5,29 +5,27 @@ namespace Cqc.CSharp;
 /// <summary>Nearest containing project, preserving the first module when directories tie.</summary>
 internal sealed class ProjectOwnership
 {
-    private readonly Dictionary<string, ProjectModule> projects = new(StringComparer.Ordinal);
-    private readonly HashSet<string> ambiguous = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ProjectModule[]> projects = new(StringComparer.Ordinal);
 
     internal ProjectOwnership(IEnumerable<ProjectModule> modules)
     {
-        var candidates = modules.Where(module => module.Language == "csharp").ToArray();
+        var candidates = modules.Where(module => module.Language == "csharp"
+            && module.Path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
         foreach (var group in candidates.GroupBy(module => Directory(module.Path), StringComparer.Ordinal))
-        {
-            if (group.Count() > 1) ambiguous.Add(group.Key);
-            var project = group.FirstOrDefault(module => module.Path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
-            if (project is not null) projects.Add(group.Key, project);
-        }
+            projects.Add(group.Key, group.ToArray());
     }
 
-    internal ProjectModule? ForFile(string file)
+    internal ProjectModule? ForFile(string file) => Candidates(file).FirstOrDefault();
+
+    internal IReadOnlyList<ProjectModule> Candidates(string file)
     {
         for (var directory = Directory(file); ; directory = Directory(directory))
         {
-            if (projects.TryGetValue(directory, out var project)) return project;
-            if (directory.Length == 0) return null;
+            if (projects.TryGetValue(directory, out var candidates)) return candidates;
+            if (directory.Length == 0) return [];
         }
     }
 
-    internal bool IsAmbiguous(ProjectModule? project) => project is not null && ambiguous.Contains(Directory(project.Path));
+    internal bool IsAmbiguous(ProjectModule? project) => project is not null && Candidates(project.Path).Count > 1;
     private static string Directory(string path) => Path.GetDirectoryName(path)?.Replace('\\', '/') ?? "";
 }

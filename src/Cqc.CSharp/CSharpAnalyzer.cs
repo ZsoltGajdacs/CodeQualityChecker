@@ -19,12 +19,12 @@ public sealed class CSharpAnalyzer : ILanguageAnalyzer, ILanguageExecution, ILan
 
     public async Task<AnalysisFacts> AnalyzeAsync(ProjectSnapshot snapshot, CancellationToken cancellationToken)
     {
-        var sources = await SourceParsing.ReadAsync(snapshot, cancellationToken);
+        var (sources, membershipGaps) = await SourceParsing.ReadAsync(snapshot, cancellationToken);
         var projects = new ProjectCompilations(snapshot, sources, cancellationToken).Build();
         var collector = Collect(projects, cancellationToken);
         var diagnostics = projects.SelectMany(project => project.Diagnostics).Distinct().ToArray();
         var semanticComplete = diagnostics.Length == 0;
-        var gaps = sources.SelectMany(source => SourceEvidence.Gaps(source, cancellationToken)).Distinct().ToArray();
+        var gaps = sources.SelectMany(source => SourceEvidence.Gaps(source, cancellationToken)).Concat(membershipGaps).Distinct().ToArray();
         var sonar = snapshot.RunSonar ? await CSharpSonar.AnalyzeAsync(projects, snapshot.SelectedFiles, cancellationToken) : null;
         return new(collector.Types.OrderBy(type => type.Location.File, StringComparer.Ordinal).ThenBy(type => type.Location.StartLine).ToArray(),
             collector.Methods.OrderBy(method => method.Location.File, StringComparer.Ordinal).ThenBy(method => method.Location.StartLine).ToArray(),
