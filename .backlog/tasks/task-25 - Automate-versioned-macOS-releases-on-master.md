@@ -1,11 +1,11 @@
 ---
 id: TASK-25
 title: Automate versioned macOS releases on master
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-25T07:15:00Z'
-updated_date: '2026-11-25T07:22:00Z'
+updated_date: '2026-12-03T21:34:48Z'
 labels: []
 dependencies: []
 ordinal: 24000
@@ -19,8 +19,8 @@ Build and publish a downloadable CQC executable automatically when changes land 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The master push workflow creates a Semantic Version tag and drafts a release for the triggering commit.
-- [ ] #2 The macOS arm64 package is built from the exact tag and published with its checksum after packaging and smoke checks pass.
+- [x] #1 The master push workflow creates a Semantic Version tag and drafts a release for the triggering commit.
+- [x] #2 The macOS arm64 package is built from the exact tag and published with its checksum after packaging and smoke checks pass.
 - [x] #3 Agent guidance documents Conventional Commit messages, squash merges, and the release bump policy.
 <!-- AC:END -->
 
@@ -41,3 +41,9 @@ GitHub documents concurrency.queue. Local actionlint 1.7.12 passed with a target
 Initial sandboxed packaging hit local cache and .NET restore restrictions. Native packaging in a temporary checkout passed the MCP smoke test and archive SHA-256 verification. CodeScene review scored the release resolver 10, and the safeguard passed with one eligible file. Sonar is unconfigured.
 The first GitHub-hosted master push remains unverified. Leave acceptance criteria 1 and 2 open until actual GitHub tag creation, asset publication, and runner behavior are observed.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Automated Semantic Version tagging and macOS arm64 release packaging, smoke checks, and checksum publication from master. Documented the release and commit conventions. Local workflow and package checks passed, and the project owner subsequently confirmed the release workflow works on GitHub.
+<!-- SECTION:FINAL_SUMMARY:END -->
