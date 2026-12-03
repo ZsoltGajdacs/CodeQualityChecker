@@ -21,27 +21,64 @@ ACTIVE_SKILLS = {'check-project-active', 'check-uncommitted-active'}
 FAKE_CLIENT = '''import json, os, signal, sys
 from pathlib import Path
 args = sys.argv[1:]
+client = Path(sys.argv[0]).name
 root = Path(os.environ['CQC_TEST_ROOT'])
 configs = sorted(str(p) for p in (root / 'dist').glob('**/.mcp.json'))
 with Path(os.environ['CQC_TEST_LOG']).open('a') as output:
-    output.write(json.dumps({'client': Path(sys.argv[0]).name, 'args': args,
+    output.write(json.dumps({'client': client, 'args': args,
                              'configs': configs, 'cwd': str(Path.cwd())}) + '\\n')
+state_dir = os.environ.get('CQC_TEST_RELEASE_CLIENT_STATE')
+state_path = Path(state_dir) / f'{client}.json' if state_dir else None
+state = json.loads(state_path.read_text()) if state_path and state_path.exists() else {}
+name = f'cqc-local-{client}'
+plugin_id = f'cqc@{name}'
+marketplace = state.get('marketplace')
+plugins = json.loads(os.environ.get('CQC_TEST_PLUGINS', '[]'))
+entries = json.loads(os.environ.get('CQC_TEST_MARKETPLACES', '[]'))
+if marketplace:
+    source = str(Path(marketplace) / 'plugins/cqc')
+    if client == 'codex':
+        location = {'sourceType': 'local', 'source': marketplace}
+        entries.append({'name': name, 'root': marketplace, 'marketplaceSource': location})
+        if state.get('installed'):
+            plugins.append({'pluginId': plugin_id, 'installed': True,
+                            'source': {'source': 'local', 'path': source},
+                            'marketplaceSource': location})
+    else:
+        entries.append({'name': name, 'source': 'directory', 'path': marketplace})
+        if state.get('installed'):
+            plugins.append({'id': plugin_id, 'scope': 'user', 'readFromFolder': source})
 if 'list' in args and os.environ.get('CQC_TEST_BROKEN_JSON'):
     print('{broken JSON')
 elif args == ['plugin', 'list', '--json']:
-    plugins = json.loads(os.environ.get('CQC_TEST_PLUGINS', '[]'))
-    print(json.dumps({'installed': plugins} if Path(sys.argv[0]).name == 'codex' else plugins))
+    print(json.dumps({'installed': plugins} if client == 'codex' else plugins))
 elif args == ['plugin', 'marketplace', 'list', '--json']:
-    entries = json.loads(os.environ.get('CQC_TEST_MARKETPLACES', '[]'))
     if os.environ.get('CQC_TEST_PROJECT_CATALOG'):
         entries = [{'name': 'cqc-local-claude'}]
-    print(json.dumps({'marketplaces': entries} if Path(sys.argv[0]).name == 'codex' else entries))
+    print(json.dumps({'marketplaces': entries} if client == 'codex' else entries))
 elif os.environ.get('CQC_TEST_PROJECT_CATALOG') and args[:3] == ['plugin', 'marketplace', 'remove']:
     sys.exit(29)
 elif os.environ.get('CQC_TEST_INTERRUPT') and args[:3] == ['plugin', 'marketplace', 'add']:
     os.kill(os.getppid(), signal.SIGTERM)
 elif ' '.join(args).startswith(os.environ.get('CQC_TEST_CLIENT_FAIL', '\\0')):
     sys.exit(23)
+elif state_path:
+    if os.environ.get('CQC_TEST_EXPECT_CLOSED_PLUGIN_STDIN') and sys.stdin.read():
+        sys.exit('Plugin refresh received installer input')
+    if args[:3] == ['plugin', 'marketplace', 'add']:
+        state['marketplace'] = args[-1]
+    elif args[:3] == ['plugin', 'marketplace', 'remove']:
+        state.pop('marketplace', None)
+    elif args[1] in ('add', 'install'):
+        state['installed'] = True
+    elif args[1] in ('remove', 'uninstall'):
+        state['installed'] = False
+    state_path.write_text(json.dumps(state))
+    if client == 'claude':
+        settings = Path(os.environ['CLAUDE_CONFIG_DIR']) / 'settings.json'
+        declarations = {name: {'source': {'source': 'directory', 'path': state['marketplace']}}} \\
+            if 'marketplace' in state else {}
+        settings.write_text(json.dumps({'extraKnownMarketplaces': declarations}))
 '''
 FAKE_BUILD = '''#!/bin/bash
 set -eu
@@ -169,12 +206,19 @@ class InstallerTests(unittest.TestCase):
 
     def install_release(self, selection, timeout=30):
         return subprocess.run([self.repository / 'install.sh'],
-                              input=selection, cwd=self.directory, env=self.environment,
+                              **self.installer_input(selection), cwd=self.directory, env=self.environment,
                               capture_output=True, text=True, timeout=timeout)
+
+    @staticmethod
+    def installer_input(selection):
+        return {'stdin': subprocess.DEVNULL} if selection is None else {'input': selection}
 
     def prepare_release(self, system='Darwin arm64', release_dir=None):
         package_name = PACKAGES[system]
         self.environment['CQC_TEST_PACKAGE'] = package_name
+        self.client_state = self.directory / 'client-state'
+        self.client_state.mkdir(exist_ok=True)
+        self.environment['CQC_TEST_RELEASE_CLIENT_STATE'] = str(self.client_state)
         shutil.copy2(ROOT / 'install.sh', self.repository)
         self.write_executable(self.bin / 'uname', f'#!/bin/sh\necho {system}\n')
         self.write_executable(self.bin / 'curl', '#!' + sys.executable + '\n' + FAKE_RELEASE_DOWNLOAD)
@@ -203,7 +247,7 @@ class InstallerTests(unittest.TestCase):
         obsolete = executable.parent / 'obsolete-worker'
         obsolete.touch()
         self.clear_log()
-        result, _ = self.install_from_readme(system, timeout=180)
+        result, _ = self.install_from_readme(system, timeout=180, selection=None)
         self.assert_success(result)
         self.assertFalse(obsolete.exists())
         self.assert_standalone_plugins(root, executable)
@@ -215,12 +259,12 @@ class InstallerTests(unittest.TestCase):
         finally:
             session.close()
 
-    def install_from_readme(self, system='Darwin arm64', data_home=None, timeout=30):
+    def install_from_readme(self, system='Darwin arm64', data_home=None, timeout=30, selection='1 2\n'):
         home = self.directory / 'standalone home'
         home.mkdir(exist_ok=True)
         environment = {**self.environment, 'HOME': str(home), 'XDG_DATA_HOME': data_home or ''}
         command = (ROOT / 'README.md').read_text().split('```sh\n', 1)[1].split('```', 1)[0]
-        result = subprocess.run(['/bin/bash', '-c', command], input='1 2\n', cwd=home,
+        result = subprocess.run(['/bin/bash', '-c', command], **self.installer_input(selection), cwd=home,
                                 text=True, capture_output=True, env=environment, timeout=timeout)
         if system == 'Darwin arm64':
             app_data = home / 'Library/Application Support'
@@ -299,7 +343,7 @@ class InstallerTests(unittest.TestCase):
             self.clear_log()
             if cached:
                 self.environment['CQC_TEST_MISSING_ASSET'] = 'package-plugins.py'
-            result, installation = self.install_from_readme()
+            result, installation = self.install_from_readme(selection=None if cached else '1 2\n')
             self.assert_success(result)
             executable = installation / 'dist/release' / PACKAGES['Darwin arm64'] / 'cqc'
             self.assert_standalone_plugins(installation, executable, skills)
@@ -322,7 +366,7 @@ class InstallerTests(unittest.TestCase):
         result, installation = self.install_from_readme()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Incomplete active check skills in v1.2.3.', result.stderr)
-        self.assertEqual(self.operations(), [])
+        self.assert_no_client_changes()
         return installation
 
     def test_readme_command_preserves_runtime_if_a_tagged_helper_download_fails(self):
@@ -335,7 +379,7 @@ class InstallerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Could not download scripts/package-plugins.py from v1.2.3.', result.stderr)
         self.assertEqual(executable.read_text(), '#!/bin/sh\nexit 42\n')
-        self.assertEqual(self.operations(), [])
+        self.assert_no_client_changes()
 
     def test_release_multiselect_replaces_runtime_and_installs_selected_clients(self):
         self.prepare_release()
@@ -343,18 +387,170 @@ class InstallerTests(unittest.TestCase):
         for selection, clients in [('1', {'claude'}), ('2', {'codex'}), ('2,1', set(CLIENTS))]:
             with self.subTest(selection=selection):
                 self.clear_log()
+                for state in self.client_state.glob('*.json'):
+                    state.unlink()
+                (self.claude_config / 'settings.json').unlink(missing_ok=True)
                 self.write_executable(runtime / 'cqc', '#!/bin/sh\nexit 42\n')
                 obsolete = runtime / 'obsolete-worker'
                 obsolete.touch()
                 self.assert_success(self.install_release(f'3\n{selection}\n'))
                 self.assertFalse(obsolete.exists())
                 self.assertEqual((runtime / 'cqc').read_text(), '#!/bin/sh\nexit 0\n')
-                self.assertEqual({entry['client'] for entry in self.operations()}, clients)
+                self.assertEqual(self.refreshed_clients(), clients)
                 for client in clients:
                     config, = self.configs(client)
                     server = json.loads(config.read_text())['mcpServers']['cqc']
                     self.assertEqual(server['command'], str(runtime / 'cqc'))
                 self.assert_installer_scratch_removed()
+
+    def refreshed_clients(self):
+        return {entry['client'] for entry in self.operations()
+                if entry['args'][:3] == ['plugin', 'marketplace', 'add']}
+
+    def assert_no_client_changes(self):
+        self.assertTrue(all(entry['args'] in (['plugin', 'list', '--json'],
+                                              ['plugin', 'marketplace', 'list', '--json'])
+                            for entry in self.operations()), self.operations())
+
+    def test_release_updates_only_installed_harness_without_stdin(self):
+        self.prepare_release()
+        self.assert_success(self.install_release('2\n'))
+        runtime = self.repository / 'dist/release/cqc-osx-arm64'
+        (runtime / 'cqc').chmod(0o644)
+        obsolete = runtime / 'obsolete-worker'
+        obsolete.touch()
+        self.clear_log()
+
+        result = self.install_release(None)
+
+        self.assert_success(result)
+        self.assertIn('Codex', result.stdout)
+        self.assertIn('v1.2.3', result.stdout)
+        self.assertNotIn('Enter 1', result.stderr)
+        self.assertFalse(obsolete.exists())
+        self.assertTrue(os.access(runtime / 'cqc', os.X_OK))
+        self.assertEqual(self.refreshed_clients(), {'codex'})
+
+    def test_readme_updates_existing_selections_without_a_prompt(self):
+        self.prepare_release('Linux x86_64')
+        for selection, clients, display in (
+                ('1\n', {'claude'}, 'Claude Code'), ('2\n', {'codex'}, 'Codex'),
+                ('1 2\n', set(CLIENTS), 'Claude Code and Codex')):
+            with self.subTest(clients=clients):
+                data_home = str(self.directory / f'data-{display}')
+                result, installation = self.install_from_readme(
+                    'Linux x86_64', data_home, selection=selection)
+                self.assert_success(result)
+                self.assertIn('Enter 1', result.stderr)
+                obsolete = installation / 'dist/release/cqc-linux-x64/obsolete-worker'
+                obsolete.touch()
+                self.clear_log()
+                result, _ = self.install_from_readme('Linux x86_64', data_home, selection=None)
+                self.assert_success(result)
+                self.assertIn(f'Updating CQC v1.2.3 for {display}.', result.stdout)
+                self.assertNotIn('Enter 1', result.stderr)
+                self.assertFalse(obsolete.exists())
+                self.assertEqual(self.refreshed_clients(), clients)
+                self.assertEqual({entry['client'] for entry in self.operations()
+                                  if 'list' not in entry['args']}, clients)
+
+    def test_release_update_keeps_parent_input_away_from_clients(self):
+        self.prepare_release()
+        self.assert_success(self.install_release('2\n'))
+        self.environment['CQC_TEST_EXPECT_CLOSED_PLUGIN_STDIN'] = '1'
+        result = self.install_release('1\n')
+        self.assert_success(result)
+        self.assertIn('Updating CQC v1.2.3 for Codex.', result.stdout)
+        self.assertNotIn('Enter 1', result.stderr)
+
+    def test_release_marketplace_without_plugin_still_prompts(self):
+        self.prepare_release()
+        self.assert_success(self.install_release('2\n'))
+        state = self.client_state / 'codex.json'
+        marketplace = json.loads(state.read_text())['marketplace']
+        state.write_text(json.dumps({'marketplace': marketplace, 'installed': False}))
+        self.clear_log()
+        result = self.install_release('\n')
+        self.assert_success(result)
+        self.assertIn('Installation canceled.', result.stdout)
+        self.assertIn('Enter 1', result.stderr)
+        self.assert_no_client_changes()
+
+    def test_release_plugin_from_another_install_location_still_prompts(self):
+        self.prepare_release()
+        self.assert_success(self.install_release('2\n'))
+        config, = self.configs('codex')
+        alternate = self.directory / 'other checkout' / 'dist/cqc-osx-arm64/cqc'
+        self.write_executable(alternate, '#!/bin/sh\nexit 0\n')
+        contents = json.loads(config.read_text())
+        contents['mcpServers']['cqc']['command'] = str(alternate)
+        config.write_text(json.dumps(contents))
+        self.clear_log()
+        result = self.install_release('\n')
+        self.assert_success(result)
+        self.assertIn('Enter 1', result.stderr)
+        self.assert_no_client_changes()
+
+    def test_release_update_stops_if_inventory_is_broken(self):
+        self.prepare_release()
+        self.assert_success(self.install_release('2\n'))
+        obsolete = self.repository / 'dist/release/cqc-osx-arm64/obsolete-worker'
+        obsolete.touch()
+        self.clear_log()
+        self.environment['CQC_TEST_BROKEN_JSON'] = '1'
+        result = self.install_release(None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('Enter 1', result.stderr)
+        self.assertTrue(obsolete.exists())
+        self.assert_no_client_changes()
+        self.assert_installer_scratch_removed()
+
+    def hide_client(self, client):
+        (self.bin / client).unlink()
+        (self.bin / 'python3').symlink_to(sys.executable)
+        self.environment['PATH'] = os.pathsep.join(map(str, (self.bin, '/usr/bin', '/bin')))
+
+    def test_release_update_stops_if_installed_client_cli_is_missing(self):
+        self.prepare_release()
+        self.assert_success(self.install_release('2\n'))
+        obsolete = self.repository / 'dist/release/cqc-osx-arm64/obsolete-worker'
+        obsolete.touch()
+        self.hide_client('codex')
+        self.clear_log()
+        result = self.install_release(None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Required command not found: codex', result.stderr)
+        self.assertNotIn('Enter 1', result.stderr)
+        self.assertTrue(obsolete.exists())
+        self.assert_no_client_changes()
+
+    def test_release_updates_when_uninstalled_client_cli_is_missing(self):
+        self.prepare_release()
+        self.assert_success(self.install_release('2\n'))
+        self.hide_client('claude')
+        self.clear_log()
+        result = self.install_release(None)
+        self.assert_success(result)
+        self.assertIn('Updating CQC v1.2.3 for Codex.', result.stdout)
+        self.assertEqual(self.refreshed_clients(), {'codex'})
+
+    def test_readme_detects_a_legacy_install_when_its_client_cli_is_missing(self):
+        self.prepare_release()
+        result, installation = self.install_from_readme(selection='2\n')
+        self.assert_success(result)
+        marketplace = installation / 'dist/cqc-installed-plugins/codex'
+        legacy = installation / 'installers/v0.3.0/dist/cqc-plugin-install.legacy/codex'
+        legacy.parent.mkdir(parents=True)
+        marketplace.rename(legacy)
+        self.hide_client('codex')
+        self.clear_log()
+
+        result, _ = self.install_from_readme(selection=None)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Required command not found: codex', result.stderr)
+        self.assertNotIn('Enter 1', result.stderr)
+        self.assert_no_client_changes()
 
     def test_checkout_release_install_pairs_tagged_runtime_with_tagged_skills(self):
         self.prepare_release()
@@ -394,7 +590,7 @@ class InstallerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(error, result.stderr)
         self.assertEqual(executable.read_text(), '#!/bin/sh\nexit 42\n')
-        self.assertEqual(self.operations(), [])
+        self.assert_no_client_changes()
         self.assert_installer_scratch_removed()
 
     def test_release_empty_selection_cancels(self):

@@ -26,6 +26,119 @@ select_clients() {
     done
 }
 
+discover_clients() {
+    # Keep discovery in the bootstrap so it also works with older tagged installers.
+    python3 - "$root/dist" "$installers" "$destination/cqc" <<'PY'
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def points_to_release(manifest, executable):
+    with manifest.open(encoding='utf-8') as source:
+        command = Path(json.load(source)['mcpServers']['cqc']['command'])
+    return command.is_absolute() and command.resolve() == executable
+
+
+def has_previous_package(distribution, installers, client, executable):
+    manifest = f'{client}/plugins/cqc/.mcp.json'
+    managed = distribution / 'cqc-installed-plugins' / manifest
+    legacy = [
+        *distribution.glob(f'cqc-plugin-install.*/{manifest}'),
+        *installers.glob(f'v*/dist/cqc-plugin-install.*/{manifest}'),
+    ]
+    return any(path.exists() and points_to_release(path, executable)
+               for path in [managed, *legacy])
+
+
+def installed_plugins(command, cwd, container=None):
+    result = subprocess.run(
+        [command, 'plugin', 'list', '--json'], cwd=cwd,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True,
+    )
+    inventory = json.loads(result.stdout)
+    if container is not None:
+        inventory = inventory[container]
+    if not isinstance(inventory, list):
+        raise ValueError('expected a list of installed plugins')
+    return inventory
+
+
+def installed_plugin_folder(client, command, cwd):
+    if client == 'claude':
+        return next((Path(plugin['readFromFolder']) for plugin in installed_plugins(command, cwd)
+                     if plugin['id'] == 'cqc@cqc-local-claude' and plugin['scope'] == 'user'), None)
+
+    return next((Path(plugin['source']['path']) for plugin in installed_plugins(command, cwd, 'installed')
+                 if plugin['pluginId'] == 'cqc@cqc-local-codex' and plugin['source']['source'] == 'local'),
+                None)
+
+
+distribution, installers, executable = map(Path, sys.argv[1:])
+executable = executable.resolve()
+detected = []
+with tempfile.TemporaryDirectory(prefix='cqc-release-discovery-') as cwd:
+    for client in ('claude', 'codex'):
+        try:
+            command = shutil.which(client)
+            if command is None:
+                if has_previous_package(distribution, installers, client, executable):
+                    raise ValueError(f'Required command not found: {client} (an existing CQC install was found)')
+                continue
+            plugin = installed_plugin_folder(client, str(Path(command).absolute()), cwd)
+            if plugin is not None:
+                if not plugin.is_absolute():
+                    raise ValueError('expected an absolute installed plugin path')
+                if points_to_release(plugin / '.mcp.json', executable):
+                    detected.append(client)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.CalledProcessError) as error:
+            detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) else ''
+            sys.exit(f'CQC installer: Could not check {client} for an existing install: {detail or error}')
+
+print('both' if len(detected) == 2 else ''.join(detected))
+PY
+}
+
+require_commands() {
+    local command
+    for command in "$@"; do
+        command -v "$command" >/dev/null || fail "Required command not found: $command"
+    done
+}
+
+require_python() {
+    require_commands python3
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' ||
+        fail 'Python 3.9 or later is required.'
+}
+
+choose_clients() {
+    target=''
+    update_label=''
+    if [[ -f "$destination/cqc" && ! -L "$destination/cqc" ]]; then
+        require_python
+        target=$(discover_clients) || exit 1
+        case "$target" in
+            claude) update_label='Claude Code' ;;
+            codex) update_label='Codex' ;;
+            both) update_label='Claude Code and Codex' ;;
+        esac
+        if [[ -n "$target" ]]; then
+            exec </dev/null
+            return
+        fi
+    fi
+
+    if ! target=$(select_clients); then
+        printf 'Installation canceled.\n'
+        exit 0
+    fi
+    require_python
+}
+
 cleanup() {
     if [[ -d "$staging/previous" && ! -e "$destination" ]]; then
         if ! mv "$staging/previous" "$destination"; then
@@ -155,79 +268,80 @@ prepare_tagged_installer() {
     mv "$staged_installer" "$installer_root"
 }
 
-if [[ $# -eq 1 && $1 == --standalone ]]; then
-    standalone=true
-elif [[ $# -eq 0 ]]; then
-    standalone=false
-else
-    fail 'Usage: install.sh [--standalone]'
-fi
+resolve_installation() {
+    case "$(uname -sm)" in
+        'Darwin arm64') package=cqc-osx-arm64; platform='macOS Apple Silicon' ;;
+        'Linux x86_64') package=cqc-linux-x64; platform='Linux x86-64' ;;
+        *) fail 'The published release requires macOS on Apple Silicon or Linux on x86-64.' ;;
+    esac
 
-if ! target=$(select_clients); then
-    printf 'Installation canceled.\n'
-    exit 0
-fi
+    case "$#" in
+        0)
+            root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+            installers="$root/dist/installers"
+            ;;
+        1)
+            [[ $1 == --standalone ]] || fail 'Usage: install.sh [--standalone]'
+            root=$(standalone_root)
+            installers="$root/installers"
+            ;;
+        *) fail 'Usage: install.sh [--standalone]' ;;
+    esac
+    release_dir="$root/dist/release"
+    destination="$release_dir/$package"
+    [[ ! -L "$root/dist" && ! -L "$release_dir" && ! -L "$destination" ]] ||
+        fail 'The release install path contains a symbolic link.'
+    [[ ! -e "$destination" || -d "$destination" ]] || fail "Expected a directory at $destination"
+}
 
-case "$(uname -sm)" in
-    'Darwin arm64') package=cqc-osx-arm64; platform='macOS Apple Silicon' ;;
-    'Linux x86_64') package=cqc-linux-x64; platform='Linux x86-64' ;;
-    *) fail 'The published release requires macOS on Apple Silicon or Linux on x86-64.' ;;
-esac
+install_release() {
+    local latest tag archive asset installer_root
+    local releases='https://github.com/ZsoltGajdacs/CodeQualityChecker/releases'
+    local curl_options=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2)
+
+    mkdir -p -- "$release_dir"
+    staging="$release_dir/.installing"
+    mkdir -- "$staging" || fail "Could not reserve $staging. Another installer may be running."
+    trap cleanup EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    latest=$(curl "${curl_options[@]}" --output /dev/null --write-out '%{url_effective}' "$releases/latest") ||
+        fail 'Could not resolve the latest GitHub release.'
+    tag=${latest#"$releases/tag/"}
+    [[ "$latest" == "$releases/tag/$tag" && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+        fail 'GitHub did not return a versioned release.'
+
+    if [[ -n "$update_label" ]]; then
+        printf 'Updating CQC %s for %s.\n' "$tag" "$update_label"
+    fi
+    archive="$package.tar.gz"
+    printf 'Downloading CQC %s for %s.\n' "$tag" "$platform"
+    for asset in "$archive" "$archive.sha256"; do
+        curl "${curl_options[@]}" --output "$staging/$asset" "$releases/download/$tag/$asset" ||
+            fail "Could not download $asset from $tag."
+    done
+
+    verify_checksum "$staging/$archive"
+    tar -xzf "$staging/$archive" -C "$staging" || fail 'Could not extract the release archive.'
+    [[ -f "$staging/$package/cqc" && -x "$staging/$package/cqc" && ! -L "$staging/$package/cqc" ]] ||
+        fail 'The release archive is missing the CQC executable.'
+
+    prepare_tagged_installer "$installers"
+    if [[ -d "$destination" ]]; then
+        mv "$destination" "$staging/previous"
+    fi
+    mv "$staging/$package" "$destination"
+    CQC_INSTALL_DIST="$root/dist" "$installer_root/scripts/install-plugin.sh" "$target" --mcp-dir "$destination"
+}
+
+resolve_installation "$@"
+choose_clients
 if [[ $target == both ]]; then
-    clients=(claude codex)
+    require_commands claude codex
 else
-    clients=("$target")
+    require_commands "$target"
 fi
-for command in "${clients[@]}" curl python3 tar; do
-    command -v "$command" >/dev/null || fail "Required command not found: $command"
-done
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || fail 'Python 3.9 or later is required.'
-
-if "$standalone"; then
-    root=$(standalone_root)
-else
-    root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-fi
-release_dir="$root/dist/release"
-destination="$release_dir/$package"
-[[ ! -L "$root/dist" && ! -L "$release_dir" && ! -L "$destination" ]] || fail 'The release install path contains a symbolic link.'
-[[ ! -e "$destination" || -d "$destination" ]] || fail "Expected a directory at $destination"
-
-mkdir -p -- "$release_dir"
-staging="$release_dir/.installing"
-mkdir -- "$staging" || fail "Could not reserve $staging. Another installer may be running."
-trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-releases='https://github.com/ZsoltGajdacs/CodeQualityChecker/releases'
-curl_options=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2)
-latest=$(curl "${curl_options[@]}" --output /dev/null --write-out '%{url_effective}' "$releases/latest") ||
-    fail 'Could not resolve the latest GitHub release.'
-tag=${latest#"$releases/tag/"}
-[[ "$latest" == "$releases/tag/$tag" && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-    fail 'GitHub did not return a versioned release.'
-
-archive="$package.tar.gz"
-printf 'Downloading CQC %s for %s.\n' "$tag" "$platform"
-for asset in "$archive" "$archive.sha256"; do
-    curl "${curl_options[@]}" --output "$staging/$asset" "$releases/download/$tag/$asset" ||
-        fail "Could not download $asset from $tag."
-done
-
-verify_checksum "$staging/$archive"
-tar -xzf "$staging/$archive" -C "$staging" || fail 'Could not extract the release archive.'
-[[ -f "$staging/$package/cqc" && -x "$staging/$package/cqc" && ! -L "$staging/$package/cqc" ]] ||
-    fail 'The release archive is missing the CQC executable.'
-
-if "$standalone"; then
-    prepare_tagged_installer "$root/installers"
-else
-    prepare_tagged_installer "$root/dist/installers"
-fi
-if [[ -d "$destination" ]]; then
-    mv "$destination" "$staging/previous"
-fi
-mv "$staging/$package" "$destination"
-CQC_INSTALL_DIST="$root/dist" "$installer_root/scripts/install-plugin.sh" "$target" --mcp-dir "$destination"
+require_commands curl tar
+install_release
