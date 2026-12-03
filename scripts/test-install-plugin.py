@@ -15,6 +15,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIENTS = ('claude', 'codex')
+PACKAGES = {'Darwin arm64': 'cqc-osx-arm64', 'Linux x86_64': 'cqc-linux-x64'}
 FAKE_CLIENT = '''import json, os, signal, sys
 from pathlib import Path
 args = sys.argv[1:]
@@ -72,7 +73,10 @@ elif url.startswith(f'{raw}/v1.2.3/'):
     shutil.copyfile(source, output)
 else:
     asset = url.removeprefix(f'{repository}/download/v1.2.3/')
-    assert asset in ('cqc-osx-arm64.tar.gz', 'cqc-osx-arm64.tar.gz.sha256'), url
+    archive = os.environ['CQC_TEST_PACKAGE'] + '.tar.gz'
+    assert asset in (archive, archive + '.sha256'), url
+    if asset == os.environ.get('CQC_TEST_MISSING_ASSET'):
+        sys.exit(22)
     output = arguments[arguments.index('--output') + 1]
     shutil.copyfile(checkout.parent / asset, output)
 '''
@@ -165,54 +169,81 @@ class InstallerTests(unittest.TestCase):
                               input=selection, cwd=self.directory, env=self.environment,
                               capture_output=True, text=True, timeout=timeout)
 
-    def prepare_release(self):
+    def prepare_release(self, system='Darwin arm64', release_dir=None):
+        package_name = PACKAGES[system]
+        self.environment['CQC_TEST_PACKAGE'] = package_name
         shutil.copy2(ROOT / 'install.sh', self.repository)
-        self.write_executable(self.bin / 'uname', '#!/bin/sh\necho Darwin arm64\n')
+        self.write_executable(self.bin / 'uname', f'#!/bin/sh\necho {system}\n')
         self.write_executable(self.bin / 'curl', '#!' + sys.executable + '\n' + FAKE_RELEASE_DOWNLOAD)
-        package = self.directory / 'cqc-osx-arm64'
-        self.write_executable(package / 'cqc', '#!/bin/sh\nexit 0\n')
-        archive = self.directory / 'cqc-osx-arm64.tar.gz'
-        with tarfile.open(archive, 'w:gz') as release:
-            release.add(package, arcname=package.name)
+        archive = self.directory / f'{package_name}.tar.gz'
         checksum = archive.with_suffix('.gz.sha256')
-        checksum.write_text(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n')
+        if release_dir is None:
+            package = self.directory / package_name
+            self.write_executable(package / 'cqc', '#!/bin/sh\nexit 0\n')
+            with tarfile.open(archive, 'w:gz') as release:
+                release.add(package, arcname=package.name)
+            checksum.write_text(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n')
+        else:
+            for asset in (archive, checksum):
+                shutil.copyfile(release_dir / asset.name, asset)
         return checksum
 
     @unittest.skipUnless(os.environ.get('CQC_TEST_RELEASE_DIR'), 'requires a built release archive')
     def test_release_archive_starts_after_installing_both_plugins(self):
-        self.prepare_release()
-        release = Path(os.environ['CQC_TEST_RELEASE_DIR'])
-        for asset in ('cqc-osx-arm64.tar.gz', 'cqc-osx-arm64.tar.gz.sha256'):
-            shutil.copyfile(release / asset, self.directory / asset)
-        self.assert_success(self.install_release('3\n2,1\n', timeout=180))
-        for client in CLIENTS:
-            self.assertTrue(self.configs(client))
+        system = subprocess.check_output(['uname', '-sm'], text=True).strip()
+        self.prepare_release(system, Path(os.environ['CQC_TEST_RELEASE_DIR']))
+        result, root = self.install_from_readme(system, timeout=180)
+        self.assert_success(result)
+        executable = root / 'dist/release' / PACKAGES[system] / 'cqc'
+        self.assert_standalone_plugins(root, executable)
+
+        obsolete = executable.parent / 'obsolete-worker'
+        obsolete.touch()
+        self.clear_log()
+        result, _ = self.install_from_readme(system, timeout=180)
+        self.assert_success(result)
+        self.assertFalse(obsolete.exists())
+        self.assert_standalone_plugins(root, executable)
 
         smoke = runpy.run_path(str(ROOT / 'scripts/smoke-package.py'))
-        runtime = self.repository / 'dist/release/cqc-osx-arm64'
-        session = smoke['McpSession'](runtime)
+        session = smoke['McpSession'](executable.parent)
         try:
             smoke['initialize'](session)
         finally:
             session.close()
 
-    def install_from_readme(self):
+    def install_from_readme(self, system='Darwin arm64', data_home=None, timeout=30):
         home = self.directory / 'standalone home'
         home.mkdir(exist_ok=True)
-        self.environment['HOME'] = str(home)
+        environment = {**self.environment, 'HOME': str(home), 'XDG_DATA_HOME': data_home or ''}
         command = (ROOT / 'README.md').read_text().split('```sh\n', 1)[1].split('```', 1)[0]
-        result = subprocess.run(['/bin/zsh', '-f', '-c', command], input='1 2\n', cwd=home,
-                                text=True, capture_output=True, env=self.environment, timeout=30)
-        return result, home / 'Library/Application Support/CodeQualityChecker'
+        result = subprocess.run(['/bin/bash', '-c', command], input='1 2\n', cwd=home,
+                                text=True, capture_output=True, env=environment, timeout=timeout)
+        if system == 'Darwin arm64':
+            app_data = home / 'Library/Application Support'
+        else:
+            app_data = Path(data_home or '')
+            if not app_data.is_absolute():
+                app_data = home / '.local/share'
+        return result, app_data / 'CodeQualityChecker'
 
     def test_readme_command_installs_runtime_and_both_plugins_without_checkout(self):
-        self.prepare_release()
-        result, installation = self.install_from_readme()
-        self.assert_success(result)
-        self.assertFalse((self.repository / 'dist').exists())
-        self.assertFalse((installation / 'installers').exists())
-        self.assert_installer_scratch_removed(installation)
-        executable = installation / 'dist/release/cqc-osx-arm64/cqc'
+        absolute_data_home = str(self.directory / 'custom data')
+        cases = [('Darwin arm64', None), ('Linux x86_64', None),
+                 ('Linux x86_64', 'relative-data'), ('Linux x86_64', absolute_data_home)]
+        for system, data_home in cases:
+            with self.subTest(system=system, data_home=data_home):
+                self.clear_log()
+                self.prepare_release(system)
+                result, installation = self.install_from_readme(system, data_home)
+                self.assert_success(result)
+                self.assertFalse((self.repository / 'dist').exists())
+                self.assertFalse((installation / 'installers').exists())
+                self.assert_installer_scratch_removed(installation)
+                executable = installation / 'dist/release' / PACKAGES[system] / 'cqc'
+                self.assert_standalone_plugins(installation, executable)
+
+    def assert_standalone_plugins(self, installation, executable):
         self.assertTrue(os.access(executable, os.X_OK))
         for client in CLIENTS:
             [entry] = [record for record in self.operations() if record['client'] == client
@@ -284,13 +315,26 @@ class InstallerTests(unittest.TestCase):
                 self.assert_installer_scratch_removed()
 
     def test_release_bad_checksum_preserves_runtime_and_client_settings(self):
-        checksum = self.prepare_release()
-        checksum.write_text(f'{"0" * 64}  cqc-osx-arm64.tar.gz\n')
-        executable = self.repository / 'dist/release/cqc-osx-arm64/cqc'
+        for system, package in PACKAGES.items():
+            with self.subTest(system=system):
+                checksum = self.prepare_release(system)
+                checksum.write_text(f'{"0" * 64}  {package}.tar.gz\n')
+                self.assert_release_failure_preserves_installation(package, 'checksum')
+
+    def test_release_missing_archive_preserves_runtime_and_client_settings(self):
+        for system, package in PACKAGES.items():
+            with self.subTest(system=system):
+                self.prepare_release(system)
+                archive = f'{package}.tar.gz'
+                self.environment['CQC_TEST_MISSING_ASSET'] = archive
+                self.assert_release_failure_preserves_installation(package, f'Could not download {archive}')
+
+    def assert_release_failure_preserves_installation(self, package, error):
+        executable = self.repository / 'dist/release' / package / 'cqc'
         self.write_executable(executable, '#!/bin/sh\nexit 42\n')
         result = self.install_release('1 2\n')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('checksum', result.stderr)
+        self.assertIn(error, result.stderr)
         self.assertEqual(executable.read_text(), '#!/bin/sh\nexit 42\n')
         self.assertEqual(self.operations(), [])
         self.assert_installer_scratch_removed()

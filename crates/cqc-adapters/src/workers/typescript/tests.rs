@@ -1,5 +1,5 @@
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::PermissionsExt;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,9 @@ fn package() -> TempDir {
     let dependencies = scripts.join("node_modules/typescript/lib");
     fs::create_dir_all(&node).unwrap();
     fs::create_dir_all(&dependencies).unwrap();
-    symlink("/bin/sh", node.join("node")).unwrap();
+    let node = node.join("node");
+    fs::write(&node, "#!/bin/sh\nexec /bin/sh \"$1\"\n").unwrap();
+    fs::set_permissions(node, fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(dependencies.join("typescript.js"), "").unwrap();
     fs::write(scripts.join("session.mjs"), SESSION).unwrap();
     package

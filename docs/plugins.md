@@ -1,18 +1,18 @@
 # Local Claude Code and Codex plugins
 
-The `cqc` plugins connect to a local macOS Apple Silicon CQC installation and provide two shared skills. `check-project` reviews the whole repository. `check-uncommitted` reviews staged, unstaged, and untracked changes. Inspection and check tools return schema-v3 summaries. `get_report_page` retrieves details without repeating analysis. Keep the complete MCP directory in place so the server can find its bundled runtimes.
+The `cqc` plugins connect to a local CQC installation on macOS Apple Silicon or Linux x86-64 and provide two shared skills. `check-project` reviews the whole repository. `check-uncommitted` reviews staged, unstaged, and untracked changes. Inspection and check tools return schema-v3 summaries. `get_report_page` retrieves details without repeating analysis. Keep the complete MCP directory in place so the server can find its bundled runtimes.
 
 ## Install the latest release
 
-Use the [README install command](../README.md#install-on-macos-apple-silicon) to install CQC under `~/Library/Application Support/CodeQualityChecker`. It downloads the plugin files from the same release tag as the runtime. Python 3.9 or later and the selected client CLIs must be on `PATH`. Enter `1` for Claude Code, `2` for Codex, or `1 2` for both. Press Enter on an empty prompt to cancel.
+Use the [README install command](../README.md#install-on-macos-and-linux) to install CQC under `~/Library/Application Support/CodeQualityChecker` on macOS or `~/.local/share/CodeQualityChecker` on Linux. On Linux, an absolute `XDG_DATA_HOME` overrides `~/.local/share`. The installer downloads the plugin files from the same release tag as the runtime. Git, Python 3.9 or later, and the selected client CLIs must be on `PATH`. Enter `1` for Claude Code, `2` for Codex, or `1 2` for both. Press Enter on an empty prompt to cancel.
 
 Run `./install.sh` from a checkout to use its plugin files and keep the installation under that checkout's `dist/` directory. Both modes verify the release archive against its SHA-256 checksum before replacing the runtime and remove the downloaded archive and staging files when finished. Keep the installation directory in place because client registrations use absolute paths. Rerun the same command to update and restart the selected clients.
 
-For a manual setup, extract the [release archive](https://github.com/ZsoltGajdacs/CodeQualityChecker/releases/latest) into a permanent directory and keep the server, workers, and bundled runtimes together. The executable serves MCP over stdio and writes logs to stderr. For example, add this to your Codex MCP configuration:
+For a manual setup, extract the [release archive](https://github.com/ZsoltGajdacs/CodeQualityChecker/releases/latest) for your platform into a permanent directory and keep the server, workers, and bundled runtimes together. The executable serves MCP over stdio and writes logs to stderr. A Linux Codex MCP configuration uses the extracted executable path.
 
 ```toml
 [mcp_servers.cqc]
-command = "/absolute/path/cqc-osx-arm64/cqc"
+command = "/absolute/path/cqc-linux-x64/cqc"
 ```
 
 ## Generate
@@ -45,7 +45,7 @@ To refresh a single client, run its wrapper:
 
 With no arguments, each installer builds and smoke-tests the self-contained MCP directory once. Installers reuse one marketplace directory per client under `dist/cqc-installed-plugins/` and remove staging files when they exit. The generated `.mcp.json` keeps the absolute executable path in this checkout. Keep the marketplace directories at their registered locations and restart the refreshed clients to load the updated executable and skills.
 
-Building requires macOS Apple Silicon, the pinned .NET SDK, Maven, Python 3.9+, and `JAVA_HOME` set to the pinned JBR SDK, as described in [distribution prerequisites](distribution.md). The target client CLI must be on `PATH`. No toolchains are automatically installed. Build and generation failures stop before changing client settings.
+The local installer builds from source by default on macOS Apple Silicon. See the [distribution prerequisites](distribution.md) for the required toolchains. On Linux, build with `./scripts/package.sh` and pass `--mcp-dir "$PWD/dist/cqc-linux-x64"` to the local installer. The target client CLI must be on `PATH`. Build and generation failures stop before changing client settings.
 
 To use an already-built MCP directory and skip the build:
 
