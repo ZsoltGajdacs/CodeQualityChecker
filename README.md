@@ -13,19 +13,26 @@ cqc_installer=$(curl -fsSL https://raw.githubusercontent.com/ZsoltGajdacs/CodeQu
   /bin/bash -c "$cqc_installer" cqc-install --standalone
 ```
 
-Choose `1` for Claude Code, `2` for Codex, or `1 2` for both. The installer verifies the platform's archive from the latest GitHub release and installs CQC and its two check skills. You need Git, Python 3.9 or later, and the selected client CLIs on `PATH`. Run the same command to update, then restart the selected clients. [View the installer](install.sh) · [Installation options](docs/plugins.md)
+Choose `1` for Claude Code, `2` for Codex, or `1 2` for both. The installer verifies the platform's archive from the latest GitHub release and installs CQC and the matching check skills. You need Git, Python 3.9 or later, and the selected client CLIs on `PATH`. Run the same command to update, then restart the selected clients. [View the installer](install.sh) · [Installation options](docs/plugins.md)
 
 ## Use CQC
 
-In Claude Code, type `/cqc:check-` and choose `/cqc:check-uncommitted` for your changes or `/cqc:check-project` for the whole repository. In Codex, type `$cqc:check-` and select the matching skill. Both checks run with no arguments and default to source analysis. TypeScript and React support complexity, duplication, and dependency checks. Supported Java and C# projects can also run builds and tests when you explicitly enable execution. [Evidence and execution](docs/evidence.md)
+In Claude Code, type `/cqc:check-`. In Codex, type `$cqc:check-`. Choose one of the four skills for your scope and execution mode. The skills take no arguments. Active checks require explicit authorization to run project-controlled restores, builds, and tests in the checkout.
 
-With `execute: true`, both reviews and `check_all` also run local SonarSource rules for C# and TypeScript/React. The `sonar` findings show rule IDs, severity, and source locations and carry zero score deduction. The bundled analyzers run offline. [Evidence and execution](docs/evidence.md)
+| Skill | MCP tool | What it returns |
+| --- | --- | --- |
+| `check-project` | `check_code_quality` | Static complexity, duplication, and Git-backed change hotspots across the repository |
+| `check-uncommitted` | `check_uncommitted_changes_quality` | Static assessments for staged, unstaged, and untracked changes |
+| `check-project-active` | `check_code_quality_active` | Evidence-backed quality assessments and applicable offline SonarSource findings across the repository |
+| `check-uncommitted-active` | `check_uncommitted_changes_quality_active` | Evidence-backed quality assessments for touched code and applicable offline SonarSource findings for touched lines and full new files |
+
+Each check returns family summaries, diagnostics, and a report ID for paging. Active checks can collect coverage and reference evidence using supported Java and C# integrations. The bundled SonarSource analyzers cover C# and TypeScript/React, and their findings carry zero score deduction. [Evidence and execution](docs/evidence.md)
+
+For existing MCP integrations, choose the fixed-scope tool by name and omit `execute`. Calls that previously used `execute: true` must switch to the corresponding active tool. [MCP migration](docs/plugins.md#migrate-fixed-scope-mcp-calls)
 
 | MCP tool | Purpose |
 | --- | --- |
 | `inspect_project` | Detect languages, modules, and prerequisites |
-| `check_code_quality` | Review the repository |
-| `check_uncommitted_changes_quality` | Review staged, unstaged, and untracked changes |
 | `check_test_quality` | Assess test structure and assertions |
 | `check_duplication` | Find structural duplication |
 | `check_dependencies` | Find dependency cycles and coupling |

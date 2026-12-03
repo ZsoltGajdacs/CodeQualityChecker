@@ -20,7 +20,7 @@ public sealed class StaticReviewRegressionTests
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await using var client = await McpTests.Connect(timeout.Token);
-        var summary = await McpTests.Read(client, tool, new { projectRoot = workspace.Root, execute = false }, timeout.Token);
+        var summary = await McpTests.Read(client, tool, new { projectRoot = workspace.Root }, timeout.Token);
         var report = await McpTests.Raw(client, McpTests.ReportId(summary), timeout.Token);
         var entities = report.GetProperty("results").EnumerateArray().Single(family => family.GetProperty("family").GetString() == "code")
             .GetProperty("entities").EnumerateArray().ToArray();
@@ -52,7 +52,7 @@ public sealed class StaticReviewRegressionTests
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await using var client = await McpTests.Connect(timeout.Token);
-        var summary = await McpTests.Read(client, "check_code_quality", new { projectRoot = workspace.Root, execute = false }, timeout.Token);
+        var summary = await McpTests.Read(client, "check_code_quality", new { projectRoot = workspace.Root }, timeout.Token);
         var page = await McpTests.Read(client, "get_report_page",
             new { reportId = McpTests.ReportId(summary), section = "diagnostics" }, timeout.Token);
         var diagnostics = page.GetProperty("items").EnumerateArray().ToArray();

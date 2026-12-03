@@ -45,8 +45,8 @@ public sealed class AnalysisService
     public Task<AnalysisResponse> AnalyzeAllAsync(AnalysisRequest request, CancellationToken cancellationToken)
         => AnalyzeAsync(request, AnalysisPolicy.ForAll(request), cancellationToken);
 
-    public async Task<AnalysisResponse> AnalyzeHotspotsAsync(AnalysisRequest request, CancellationToken cancellationToken)
-        => (await AnalyzeAsync(request, AnalysisPolicy.ForHotspots(), cancellationToken)) with { SupportsProjectExecution = false };
+    public Task<AnalysisResponse> AnalyzeHotspotsAsync(AnalysisRequest request, CancellationToken cancellationToken)
+        => AnalyzeAsync(request, AnalysisPolicy.ForHotspots(), cancellationToken);
 
     private async Task<AnalysisResponse> AnalyzeAsync(AnalysisRequest request, AnalysisPolicy policy, CancellationToken cancellationToken)
     {

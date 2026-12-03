@@ -10,6 +10,20 @@ import tempfile
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 SOURCES = REPOSITORY / 'plugins'
+REQUIRED_SKILL_FILES = (
+    'check-project/SKILL.md',
+    'check-uncommitted/SKILL.md',
+    'check-project-active/SKILL.md',
+    'check-uncommitted-active/SKILL.md',
+    'review-report.md',
+)
+
+
+def validate_skills(directory):
+    for relative in REQUIRED_SKILL_FILES:
+        skill = directory / relative
+        if not skill.is_file() or skill.stat().st_size == 0:
+            raise ValueError(f'Missing or empty skill file: {skill}')
 
 
 def reject_symlinks(path):
@@ -71,6 +85,7 @@ def marketplace(client):
 
 
 def populate(root, executable):
+    validate_skills(SOURCES / 'skills')
     for client in ('claude', 'codex'):
         destination = root / client / 'plugins' / 'cqc'
         shutil.copytree(SOURCES / client, destination)

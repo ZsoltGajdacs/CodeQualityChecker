@@ -16,6 +16,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 CLIENTS = ('claude', 'codex')
 PACKAGES = {'Darwin arm64': 'cqc-osx-arm64', 'Linux x86_64': 'cqc-linux-x64'}
+STATIC_SKILLS = {'check-project', 'check-uncommitted'}
+ACTIVE_SKILLS = {'check-project-active', 'check-uncommitted-active'}
 FAKE_CLIENT = '''import json, os, signal, sys
 from pathlib import Path
 args = sys.argv[1:]
@@ -63,7 +65,8 @@ if url == f'{repository}/latest':
 elif url == f'{raw}/master/install.sh':
     print((checkout / 'install.sh').read_text(), end='')
 elif url.startswith(f'{raw}/v1.2.3/'):
-    source = checkout / url.removeprefix(f'{raw}/v1.2.3/')
+    tag_root = Path(os.environ.get('CQC_TEST_TAG_ROOT', checkout))
+    source = tag_root / url.removeprefix(f'{raw}/v1.2.3/')
     if '--head' in arguments:
         print('200' if source.is_file() else '404', end='')
         sys.exit(0 if source.is_file() else 22)
@@ -243,7 +246,7 @@ class InstallerTests(unittest.TestCase):
                 executable = installation / 'dist/release' / PACKAGES[system] / 'cqc'
                 self.assert_standalone_plugins(installation, executable)
 
-    def assert_standalone_plugins(self, installation, executable):
+    def assert_standalone_plugins(self, installation, executable, skills=STATIC_SKILLS | ACTIVE_SKILLS):
         self.assertTrue(os.access(executable, os.X_OK))
         for client in CLIENTS:
             [entry] = [record for record in self.operations() if record['client'] == client
@@ -254,7 +257,7 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(config['mcpServers']['cqc']['command'], str(executable))
             self.assertEqual(
                 {path.parent.name for path in marketplace.glob('plugins/cqc/skills/*/SKILL.md')},
-                {'check-project', 'check-uncommitted'})
+                skills)
 
     def test_readme_command_installs_and_reuses_cached_legacy_tagged_plugins(self):
         self.prepare_release()
@@ -263,25 +266,64 @@ class InstallerTests(unittest.TestCase):
         legacy_skill = skills / 'cqc-review/SKILL.md'
         legacy_skill.parent.mkdir(parents=True)
         legacy_skill.write_text('---\nname: cqc-review\ndescription: Review code with CQC.\n---\n')
-        tagged_installer = self.scripts / 'install-plugin.py'
-        source = tagged_installer.read_text()
-        tagged_installer.write_text(source.replace(
-            "('check-project/SKILL.md', 'check-uncommitted/SKILL.md', 'review-report.md')",
-            "('cqc-review/SKILL.md',)").replace('CQC_INSTALL_DIST', 'CQC_LEGACY_DIST'))
+        self.assert_cold_and_cached_tag_install({'cqc-review'}, ('cqc-review/SKILL.md',))
 
-        for _ in range(2):
+    def test_readme_command_installs_and_reuses_cached_static_only_tagged_plugins(self):
+        self.prepare_release()
+        for skill in ACTIVE_SKILLS:
+            shutil.rmtree(self.repository / 'plugins/skills' / skill)
+        paths = ('check-project/SKILL.md', 'check-uncommitted/SKILL.md', 'review-report.md')
+        self.assert_cold_and_cached_tag_install(STATIC_SKILLS, paths)
+
+    def test_readme_command_installs_and_reuses_cached_four_skill_tagged_plugins(self):
+        self.prepare_release()
+        installation = self.assert_cold_and_cached_tag_install(STATIC_SKILLS | ACTIVE_SKILLS)
+        (installation / 'installers/v1.2.3/plugins/skills/check-project-active/SKILL.md').unlink()
+        executable = installation / 'dist/release' / PACKAGES['Darwin arm64'] / 'cqc'
+        previous = '#!/bin/sh\nexit 42\n'
+        self.write_executable(executable, previous)
+        self.clear_log()
+        self.assert_incomplete_active_skill_pair()
+        self.assertEqual(executable.read_text(), previous)
+
+    def assert_cold_and_cached_tag_install(self, skills, historical_paths=None):
+        # Older tagged installers cache their own script tree with the skill files.
+        installer = self.scripts / 'install-plugin.py'
+        installer.write_text(installer.read_text().replace('CQC_INSTALL_DIST', 'CQC_LEGACY_DIST'))
+        if historical_paths is not None:
+            packaging = self.scripts / 'package-plugins.py'
+            with packaging.open('a') as source:
+                source.write(f'\nREQUIRED_SKILL_FILES = {historical_paths!r}\n')
+
+        for cached in (False, True):
             self.clear_log()
-            result, _ = self.install_from_readme()
+            if cached:
+                self.environment['CQC_TEST_MISSING_ASSET'] = 'package-plugins.py'
+            result, installation = self.install_from_readme()
             self.assert_success(result)
-            additions = [entry for entry in self.operations()
-                         if entry['args'][:3] == ['plugin', 'marketplace', 'add']]
-            self.assertCountEqual([entry['client'] for entry in additions], CLIENTS)
-            for entry in additions:
-                packaged = Path(entry['args'][-1]) / 'plugins/cqc/skills/cqc-review/SKILL.md'
-                self.assertEqual(packaged.read_text(), legacy_skill.read_text())
+            executable = installation / 'dist/release' / PACKAGES['Darwin arm64'] / 'cqc'
+            self.assert_standalone_plugins(installation, executable, skills)
+            self.assertTrue((installation / 'installers/v1.2.3/scripts/package-plugins.py').is_file())
+        return installation
 
-            # Force the second run to use the files cached by the first download.
-            self.environment['CQC_TEST_MISSING_ASSET'] = 'package-plugins.py'
+    def test_readme_command_rejects_an_incomplete_active_skill_pair(self):
+        self.prepare_release()
+        skills = self.repository / 'plugins/skills'
+        for missing in ACTIVE_SKILLS:
+            with self.subTest(missing=missing):
+                skill = skills / missing / 'SKILL.md'
+                original = skill.read_bytes()
+                skill.unlink()
+                installation = self.assert_incomplete_active_skill_pair()
+                self.assertFalse((installation / 'dist/release/cqc-osx-arm64').exists())
+                skill.write_bytes(original)
+
+    def assert_incomplete_active_skill_pair(self):
+        result, installation = self.install_from_readme()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Incomplete active check skills in v1.2.3.', result.stderr)
+        self.assertEqual(self.operations(), [])
+        return installation
 
     def test_readme_command_preserves_runtime_if_a_tagged_helper_download_fails(self):
         self.prepare_release()
@@ -313,6 +355,22 @@ class InstallerTests(unittest.TestCase):
                     server = json.loads(config.read_text())['mcpServers']['cqc']
                     self.assertEqual(server['command'], str(runtime / 'cqc'))
                 self.assert_installer_scratch_removed()
+
+    def test_checkout_release_install_pairs_tagged_runtime_with_tagged_skills(self):
+        self.prepare_release()
+        tag = self.directory / 'tagged release'
+        for directory in ('scripts', 'plugins'):
+            shutil.copytree(self.repository / directory, tag / directory)
+        for skill in ACTIVE_SKILLS:
+            shutil.rmtree(tag / 'plugins/skills' / skill)
+        paths = ('check-project/SKILL.md', 'check-uncommitted/SKILL.md', 'review-report.md')
+        with (tag / 'scripts/package-plugins.py').open('a') as source:
+            source.write(f'\nREQUIRED_SKILL_FILES = {paths!r}\n')
+        self.environment['CQC_TEST_TAG_ROOT'] = str(tag)
+
+        self.assert_success(self.install_release('1 2\n'))
+        executable = self.repository / 'dist/release/cqc-osx-arm64/cqc'
+        self.assert_standalone_plugins(self.repository, executable, STATIC_SKILLS)
 
     def test_release_bad_checksum_preserves_runtime_and_client_settings(self):
         for system, package in PACKAGES.items():
@@ -373,12 +431,14 @@ class InstallerTests(unittest.TestCase):
                 self.assertFalse(self.configs(client))
 
     def test_generation_failure_leaves_client_settings_untouched(self):
-        shutil.rmtree(self.repository / 'plugins/skills')
-        for client in CLIENTS:
-            with self.subTest(client=client):
-                self.clear_log()
-                self.assertNotEqual(self.install(client).returncode, 0)
-                self.assertEqual(self.operations(), [{'build': True}])
+        skills = self.repository / 'plugins/skills'
+        for missing in (skills / 'check-uncommitted-active', skills):
+            shutil.rmtree(missing)
+            for client in CLIENTS:
+                with self.subTest(client=client, missing=missing.name):
+                    self.clear_log()
+                    self.assertNotEqual(self.install(client).returncode, 0)
+                    self.assertEqual(self.operations(), [{'build': True}])
 
     def test_prebuilt_mcp_with_spaces_skips_build_and_reconfigures(self):
         for client in CLIENTS:

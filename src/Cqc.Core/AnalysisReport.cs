@@ -39,8 +39,6 @@ public sealed record AnalysisResponse
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SourceOnly { get; init; }
-    [JsonIgnore]
-    public bool SupportsProjectExecution { get; init; } = true;
 }
 
 public sealed record InspectionResponse(string SchemaVersion, string Message, ProjectSnapshot Project, Diagnostic[] Prerequisites);

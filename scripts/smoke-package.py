@@ -13,7 +13,12 @@ import threading
 from time import monotonic
 
 
-FIXED_REVIEW_TOOLS = {'check_code_quality', 'check_uncommitted_changes_quality'}
+STATIC_REVIEW_TOOLS = {
+    'check_code_quality': 'repository',
+    'check_uncommitted_changes_quality': 'changed',
+}
+ACTIVE_REVIEW_TOOLS = {f'{name}_active' for name in STATIC_REVIEW_TOOLS}
+FIXED_REVIEW_TOOLS = set(STATIC_REVIEW_TOOLS) | ACTIVE_REVIEW_TOOLS
 TYPESCRIPT_FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures/typescript'
 
 
@@ -95,7 +100,12 @@ def initialize(session):
     expected = FIXED_REVIEW_TOOLS | {'inspect_project', 'check_test_quality',
                                     'check_duplication', 'check_dependencies', 'check_hotspots', 'check_all', 'get_report_page'}
     assert {tool['name'] for tool in tools} == expected
-    return [tool for tool in tools if tool['name'] != 'get_report_page']
+    for tool in tools:
+        if tool['name'] in FIXED_REVIEW_TOOLS:
+            request = tool['inputSchema']['properties']['request']
+            assert set(request['properties']) == {'projectRoot', 'configPath', 'timeoutSeconds'}, tool
+            assert request['required'] == ['projectRoot'] and request['additionalProperties'] is False, tool
+    return [tool for tool in tools if tool['name'] not in ACTIVE_REVIEW_TOOLS | {'get_report_page'}]
 
 
 def structured(response):
@@ -124,14 +134,14 @@ def retrieve_full(session, summary):
 def invoke(session, tool, root):
     assert '10 is the desired score.' in tool['description']
     request = {'projectRoot': str(root)}
-    if tool['name'] != 'check_hotspots':
+    if tool['name'] not in FIXED_REVIEW_TOOLS | {'check_hotspots'}:
         request['execute'] = False
     response = session.request('tools/call', {'name': tool['name'], 'arguments': {'request': request}})
     summary = structured(response)
     verify_summary_schema(tool, summary)
     result = retrieve_full(session, summary)
     assert result['message'] == '10 is the desired score.'
-    if tool['name'] in FIXED_REVIEW_TOOLS:
+    if tool['name'] in STATIC_REVIEW_TOOLS:
         verify_source_review(tool['name'], summary, result)
     if tool['name'] == 'check_all':
         verify_missing_coverage(summary)
@@ -170,10 +180,10 @@ def verify_summary_items(label, schema, items, optional):
 
 
 def verify_source_review(tool, summary, result):
-    expected_scope = 'repository' if tool == 'check_code_quality' else 'changed'
+    expected_scope = STATIC_REVIEW_TOOLS[tool]
     assert summary['scope'] == result['scope'] == expected_scope
     assert summary['fileCount'] > 0, summary
-    assert summary['analysisNote'] == 'Running with `execute: true` may reveal additional findings.'
+    assert summary['analysisNote'] == f'Running `{tool}_active` may reveal additional findings.'
     assert {family['family'] for family in result['results']} == {'code', 'duplication', 'hotspots'}
     families = {family['family']: family for family in summary['families']}
     duplication = families['duplication']
@@ -192,8 +202,10 @@ def verify_source_production(code, production):
     assert all('score' not in entity and 'blockers' not in entity for entity in production['entities']), production
 
 
-def initialize_git(root):
+def initialize_git(root, *, track_sources=False):
     subprocess.run(['/usr/bin/git', 'init', '--quiet', str(root)], check=True, capture_output=True)
+    if track_sources:
+        subprocess.run(['/usr/bin/git', 'add', '-f', '--', '.'], cwd=root, check=True, capture_output=True)
     subprocess.run(['/usr/bin/git', '-c', 'user.name=CQC Tests', '-c', 'user.email=tests@example.invalid',
                     'commit', '--allow-empty', '-qm', 'fixture'], cwd=root, check=True, capture_output=True)
 
@@ -284,10 +296,23 @@ def verify_sonar(session, root):
     (root / 'Example.cs').write_text('public class Example { public bool Check(bool value) => value == true; }\n')
     (root / 'example.tsx').write_text('export const same = (value: number) => value - value;\n')
     (root / 'tsconfig.json').write_text('{"compilerOptions":{"strict":true,"jsx":"preserve"}}\n')
-    initialize_git(root)
-    summary = structured(session.request('tools/call', {'name': 'check_code_quality', 'arguments': {'request': {
-        'projectRoot': str(root), 'execute': True,
-    }}}))
+    initialize_git(root, track_sources=True)
+    request = {'request': {'projectRoot': str(root)}}
+    clean = structured(session.request('tools/call', {
+        'name': 'check_uncommitted_changes_quality_active', 'arguments': request}))
+    assert clean['scope'] == 'changed' and clean['fileCount'] == 0 and not clean['families'], clean
+    (root / 'added.tsx').write_text('export const again = (value: number) => value - value;\n')
+    rule = 'sonarjs/no-identical-expressions'
+    verify_sonar_scope(session, request, 'check_code_quality_active',
+                       {('S1125', 'Example.cs'), (rule, 'example.tsx'), (rule, 'added.tsx')})
+    verify_sonar_scope(session, request, 'check_uncommitted_changes_quality_active',
+                       {(rule, 'added.tsx')})
+
+
+def verify_sonar_scope(session, request, tool, expected):
+    summary = structured(session.request('tools/call', {'name': tool, 'arguments': request}))
+    scope = STATIC_REVIEW_TOOLS[tool.removesuffix('_active')]
+    assert summary['scope'] == scope and 'analysisNote' not in summary, summary
     family = next(item for item in summary['families'] if item['family'] == 'sonar')
     raw = retrieve_full(session, summary)
     findings = next(item['findings'] for item in raw['results'] if item['family'] == 'sonar')
@@ -295,11 +320,16 @@ def verify_sonar(session, root):
     page = structured(session.request('tools/call', {'name': 'get_report_page', 'arguments': {'request': {
         'reportId': summary['reportId'], 'section': 'findings', 'family': 'sonar',
     }}}))
-    expected = {('S1125', 'Example.cs'), ('sonarjs/no-identical-expressions', 'example.tsx')}
     for collection in (findings, page['items']):
-        actual = {(item['rule'], item['locations'][0]['file']) for item in collection
-                  if item['deduction'] == 0 and item['severity'] and item['locations'][0]['startLine'] == 1}
-        assert expected <= actual, collection
+        verify_sonar_findings(collection, expected)
+        if scope == 'changed':
+            assert {item['locations'][0]['file'] for item in collection} == {'added.tsx'}, collection
+
+
+def verify_sonar_findings(findings, expected):
+    actual = {(item['rule'], item['locations'][0]['file']) for item in findings
+              if item['deduction'] == 0 and item['severity'] and item['locations'][0]['startLine'] == 1}
+    assert expected <= actual, findings
 
 
 def run(package):
@@ -325,7 +355,7 @@ def run(package):
             verify_sonar(session, root / 'sonar')
         finally:
             session.close()
-    print('PASS: nine packaged MCP tools, bounded reports, and bundled Java, C#, TypeScript, and Sonar analysis.')
+    print('PASS: eleven packaged MCP tools, bounded reports, and bundled Java, C#, TypeScript, and Sonar analysis.')
 
 
 if __name__ == '__main__':

@@ -49,10 +49,9 @@ public sealed class CSharpWorkerTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         await using var client = await McpTests.Connect(timeout.Token);
 
-        var summary = await McpTests.Read(client, "check_code_quality", new
+        var summary = await McpTests.Read(client, "check_code_quality_active", new
         {
             projectRoot = workspace.Root,
-            execute = true,
             timeoutSeconds = 150
         }, timeout.Token);
         var report = await McpTests.Raw(client, McpTests.ReportId(summary), timeout.Token);

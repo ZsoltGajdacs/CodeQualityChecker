@@ -10,12 +10,15 @@ public sealed class FixedScopeMcpTests
 {
     private const string ProjectTool = "check_code_quality";
     private const string ChangesTool = "check_uncommitted_changes_quality";
-    private const string AnalysisNote = "Running with `execute: true` may reveal additional findings.";
+    private const string ActiveProjectTool = "check_code_quality_active";
+    private const string ActiveChangesTool = "check_uncommitted_changes_quality_active";
     private const string ClonePath = "csharp/Scoring.Cases/CloneLeft.cs";
 
     [Theory]
     [InlineData(ProjectTool)]
     [InlineData(ChangesTool)]
+    [InlineData(ActiveProjectTool)]
+    [InlineData(ActiveChangesTool)]
     public async Task FixedScopeToolsExposeOnlyCommonRequestOptions(string tool)
     {
         using var workspace = FixtureWorkspace.Empty();
@@ -25,13 +28,16 @@ public sealed class FixedScopeMcpTests
         var tools = await client.ListToolsAsync(cancellationToken: timeout.Token);
         var schema = Assert.Single(tools, candidate => candidate.Name == tool).JsonSchema;
         var properties = schema.GetProperty("properties").GetProperty("request").GetProperty("properties");
-        Assert.Equal(new[] { "configPath", "execute", "projectRoot", "timeoutSeconds" },
+        Assert.Equal(new[] { "configPath", "projectRoot", "timeoutSeconds" },
             properties.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
         foreach (var selector in new Dictionary<string, object> { ["scope"] = "paths", ["paths"] = new[] { "Example.cs" }, ["gitBase"] = "HEAD" })
         {
             var request = new Dictionary<string, object> { ["projectRoot"] = workspace.Root, [selector.Key] = selector.Value };
             Assert.True((await McpTests.Call(client, tool, request, timeout.Token)).IsError);
         }
+        foreach (var execute in new[] { false, true })
+            Assert.True((await McpTests.Call(client, tool, new { projectRoot = workspace.Root, execute }, timeout.Token)).IsError);
+        Assert.False(Directory.Exists(Path.Combine(workspace.Root, ".cqc")));
     }
 
     [Fact]
@@ -43,11 +49,13 @@ public sealed class FixedScopeMcpTests
         await ChangedScopeTests.Write(workspace, "New.cs", "class New { int Value() => 1; }");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await using var client = await McpTests.Connect(timeout.Token);
-        var request = new { projectRoot = workspace.Root, execute = false };
+        var request = new { projectRoot = workspace.Root };
         var changed = await McpTests.Read(client, ChangesTool, request, timeout.Token);
         var project = await McpTests.Read(client, ProjectTool, request, timeout.Token);
         Assert.Equal("changed", changed.GetProperty("scope").GetString());
         Assert.Equal("repository", project.GetProperty("scope").GetString());
+        Assert.Equal(AnalysisNote(ActiveChangesTool), changed.GetProperty("analysisNote").GetString());
+        Assert.Equal(AnalysisNote(ActiveProjectTool), project.GetProperty("analysisNote").GetString());
         Assert.Equal(2, changed.GetProperty("fileCount").GetInt32());
         Assert.True(project.GetProperty("fileCount").GetInt32() > 2);
         await AssertChangedClone(client, changed, timeout.Token);
@@ -60,14 +68,15 @@ public sealed class FixedScopeMcpTests
         await ChangedScopeTests.Write(workspace, "Example.cs", "class Example { int Value() => 1; }");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var client = await McpTests.Connect(timeout.Token);
-        var request = new { projectRoot = workspace.Root, execute = true };
-        Assert.True((await McpTests.Call(client, ChangesTool, request, timeout.Token)).IsError);
+        var request = new { projectRoot = workspace.Root };
+        Assert.True((await McpTests.Call(client, ActiveChangesTool, request, timeout.Token)).IsError);
         var source = await McpTests.Read(client, ProjectTool, new { projectRoot = workspace.Root }, timeout.Token);
         AssertSourceSummary(source);
         Assert.DoesNotContain(source.GetProperty("diagnostics").EnumerateArray(), diagnostic =>
             diagnostic.GetProperty("code").GetString() == "unsupported_integration");
         await ChangedScopeTests.Initialize(workspace);
-        var summary = await McpTests.Read(client, ChangesTool, request, timeout.Token);
+        var summary = await McpTests.Read(client, ActiveChangesTool, request, timeout.Token);
+        Assert.Equal("changed", summary.GetProperty("scope").GetString());
         Assert.Equal(0, summary.GetProperty("fileCount").GetInt32());
         Assert.False(Directory.Exists(Path.Combine(workspace.Root, ".cqc")));
     }
@@ -119,7 +128,8 @@ public sealed class FixedScopeMcpTests
         var before = await McpTests.Read(client, ChangesTool, sourceRequest, timeout.Token);
         var configPath = Path.Combine(workspace.Root, ".cqc", "config.json");
         Assert.False(File.Exists(configPath));
-        var executed = await McpTests.Read(client, ChangesTool, new { projectRoot = workspace.Root, execute = true }, timeout.Token);
+        var executed = await McpTests.Read(client, ActiveChangesTool, sourceRequest, timeout.Token);
+        Assert.Equal("changed", executed.GetProperty("scope").GetString());
         Assert.Equal(new[] { "code", "dependencies", "duplication", "hotspots", "tests", "sonar" }, Families(executed, "families"));
         Assert.Equal(3, executed.GetProperty("fileCount").GetInt32());
         Assert.False(executed.TryGetProperty("analysisNote", out var note) && note.ValueKind == JsonValueKind.String);
@@ -144,7 +154,7 @@ public sealed class FixedScopeMcpTests
         const string custom = """{"hotspots":{"constructorParameters":{"lower":3}}}""";
         await File.WriteAllTextAsync(configPath, custom, timeout.Token);
         await workspace.Git("add", "-f", ".cqc/config.json");
-        await McpTests.Read(client, ChangesTool, new { projectRoot = workspace.Root, execute = true }, timeout.Token);
+        await McpTests.Read(client, ActiveChangesTool, sourceRequest, timeout.Token);
         Assert.Equal(custom, await File.ReadAllTextAsync(configPath, timeout.Token));
     }
 
@@ -204,7 +214,7 @@ public sealed class FixedScopeMcpTests
 
     private static void AssertSourceSummary(JsonElement summary)
     {
-        Assert.Equal(AnalysisNote, summary.GetProperty("analysisNote").GetString());
+        Assert.Equal(AnalysisNote(ActiveProjectTool), summary.GetProperty("analysisNote").GetString());
         Assert.Equal(new[] { "code", "duplication", "hotspots" }, Families(summary, "families"));
         var code = Family(summary, "families", "code");
         Assert.False(code.TryGetProperty("scores", out _));
@@ -238,6 +248,8 @@ public sealed class FixedScopeMcpTests
     }
 
     private static string? EntityFile(JsonElement entity) => entity.GetProperty("file").GetString();
+
+    private static string AnalysisNote(string activeTool) => $"Running `{activeTool}` may reveal additional findings.";
 
     private static JsonElement Family(JsonElement report, string section, string family) =>
         Assert.Single(report.GetProperty(section).EnumerateArray(), entry => entry.GetProperty("family").GetString() == family);

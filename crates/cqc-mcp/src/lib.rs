@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cqc_app::report::{PageRequest, ReportArtifact, ReportPage, ReportStore, Section};
-use cqc_app::review::{self, ReviewIo, ReviewKind};
+use cqc_app::review::{self, ReviewIo};
 use cqc_app::{Discovery, DiscoveryControl, DiscoveryError};
-use request::{PageArguments, ReviewJob, ScanArguments, argument, review_arguments, review_kind};
+use request::{FIXED_REVIEWS, PageArguments, ReviewJob, ScanArguments, argument, review_arguments};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -51,6 +51,20 @@ fn load_tools() -> serde_json::Result<Vec<Tool>> {
     let page = serde_json::from_str(include_str!("../contracts/get_report_page.json"))?;
     let mut reviews: Vec<Tool> =
         serde_json::from_str(include_str!("../contracts/review_tools.json"))?;
+    let fixed_schema: Arc<rmcp::model::JsonObject> =
+        serde_json::from_str(include_str!("../contracts/fixed_review_input.json"))?;
+    for review in FIXED_REVIEWS {
+        reviews.push(Tool::new(
+            review.static_name,
+            review.static_description,
+            fixed_schema.clone(),
+        ));
+        reviews.push(Tool::new(
+            review.active_name,
+            review.active_description,
+            fixed_schema.clone(),
+        ));
+    }
     for tool in &mut reviews {
         tool.output_schema.clone_from(&inspect.output_schema);
     }
@@ -88,12 +102,7 @@ impl ServerHandler for QualityServer {
         let response = match request.name.as_ref() {
             "inspect_project" => self.inspect(argument(request)?, context).await,
             "get_report_page" => self.page(argument(request)?).await,
-            name => {
-                let kind = review_kind(name).ok_or_else(|| {
-                    ErrorData::invalid_params(format!("Unknown tool {name}."), None)
-                })?;
-                self.review(review_arguments(request, kind)?, context).await
-            }
+            _ => self.review(review_arguments(request)?, context).await,
         };
         Ok(match response {
             Ok((value, text)) => bounded_result(value, text),
@@ -127,14 +136,12 @@ impl QualityServer {
     ) -> Result<(Value, String), String> {
         let discovery = self.discovery.clone();
         let backend = self.review.clone();
+        let active_followup = job.active_followup;
         let (request, timeout) = job.into_request()?;
         let (report, summary) = run_with_deadline(timeout, context, move |control| {
             let result = review::review(discovery.as_ref(), backend.as_ref(), &request, &control)?;
             let raw = wire_report::raw_report(&result);
-            Ok(analysis_report::project(
-                &raw,
-                result.kind != ReviewKind::Hotspots,
-            ))
+            Ok(analysis_report::project(&raw, active_followup))
         })
         .await?;
         self.publish(report, summary).await
@@ -253,4 +260,91 @@ fn shortened(mut message: String) -> String {
         message.push_str(" [message shortened]");
     }
     message
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_review_catalog_has_four_tools_with_one_strict_request_shape() {
+        let tools = load_tools().unwrap();
+        let names = [
+            "check_code_quality",
+            "check_code_quality_active",
+            "check_uncommitted_changes_quality",
+            "check_uncommitted_changes_quality_active",
+        ];
+        let expected = json!({
+            "type": "object",
+            "properties": {
+                "request": {
+                    "type": "object",
+                    "properties": {
+                        "projectRoot": { "type": "string" },
+                        "configPath": { "type": ["string", "null"] },
+                        "timeoutSeconds": { "type": "integer" },
+                    },
+                    "required": ["projectRoot"],
+                    "additionalProperties": false,
+                }
+            },
+            "required": ["request"],
+        });
+        for name in names {
+            let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+            assert_eq!(json!(tool.input_schema), expected, "{name}");
+            assert!(tool.output_schema.is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn fixed_review_routes_bind_scope_execution_and_followup() {
+        let cases = [
+            (
+                "check_code_quality",
+                "repository",
+                false,
+                Some("check_code_quality_active"),
+            ),
+            ("check_code_quality_active", "repository", true, None),
+            (
+                "check_uncommitted_changes_quality",
+                "changed",
+                false,
+                Some("check_uncommitted_changes_quality_active"),
+            ),
+            (
+                "check_uncommitted_changes_quality_active",
+                "changed",
+                true,
+                None,
+            ),
+        ];
+        for (name, scope, execute, active_followup) in cases {
+            let call: CallToolRequestParams = serde_json::from_value(json!({
+                "name": name,
+                "arguments": { "request": { "projectRoot": "/project", "timeoutSeconds": 1200 } },
+            }))
+            .unwrap();
+            let job = review_arguments(call).unwrap();
+            assert_eq!(job.active_followup, active_followup, "{name}");
+            let (request, timeout) = job.into_request().unwrap();
+            assert_eq!(request.discovery.scope.as_str(), scope, "{name}");
+            assert_eq!(request.execute, execute, "{name}");
+            assert_eq!(timeout, Some(1200), "{name}");
+
+            for legacy_execute in [false, true] {
+                let call: CallToolRequestParams = serde_json::from_value(json!({
+                    "name": name,
+                    "arguments": { "request": { "projectRoot": "/project", "execute": legacy_execute } },
+                }))
+                .unwrap();
+                let Err(error) = review_arguments(call) else {
+                    panic!("{name} accepted execute: {legacy_execute}");
+                };
+                assert!(error.message.contains("unknown field `execute`"), "{name}");
+            }
+        }
+    }
 }

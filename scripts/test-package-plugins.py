@@ -33,7 +33,7 @@ class PackagingTests(unittest.TestCase):
         result = self.generate()
         self.assertEqual(result.returncode, 0, result.stderr)
         canonical = ROOT / 'plugins/skills'
-        skills = {'check-project', 'check-uncommitted'}
+        skills = {'check-project', 'check-uncommitted', 'check-project-active', 'check-uncommitted-active'}
         for client in ('claude', 'codex'):
             plugin = self.output / client / 'plugins/cqc'
             server = json.loads((plugin / '.mcp.json').read_text())['mcpServers']['cqc']

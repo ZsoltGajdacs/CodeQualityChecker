@@ -1,12 +1,12 @@
 # Local Claude Code and Codex plugins
 
-The `cqc` plugins connect to a local CQC installation on macOS Apple Silicon or Linux x86-64 and provide two shared skills. `check-project` reviews the whole repository. `check-uncommitted` reviews staged, unstaged, and untracked changes. Inspection and check tools return schema-v3 summaries. `get_report_page` retrieves details without repeating analysis. Keep the complete MCP directory in place so the server can find its bundled runtimes.
+The `cqc` plugins connect to a local CQC installation on macOS Apple Silicon or Linux x86-64 and share four skills. `check-project` and `check-uncommitted` run static reviews of the repository or working-tree changes. `check-project-active` and `check-uncommitted-active` use the same scopes and require authorization for project-controlled restores, builds, and tests. Inspection and check tools return schema-v3 summaries. `get_report_page` retrieves details without repeating analysis. Keep the complete MCP directory in place so the server can find its bundled runtimes.
 
 ## Install the latest release
 
 Use the [README install command](../README.md#install-on-macos-and-linux) to install CQC under `~/Library/Application Support/CodeQualityChecker` on macOS or `~/.local/share/CodeQualityChecker` on Linux. On Linux, an absolute `XDG_DATA_HOME` overrides `~/.local/share`. The installer downloads the plugin files from the same release tag as the runtime. Git, Python 3.9 or later, and the selected client CLIs must be on `PATH`. Enter `1` for Claude Code, `2` for Codex, or `1 2` for both. Press Enter on an empty prompt to cancel.
 
-Run `./install.sh` from a checkout to use its plugin files and keep the installation under that checkout's `dist/` directory. Both modes verify the release archive against its SHA-256 checksum before replacing the runtime and remove the downloaded archive and staging files when finished. Keep the installation directory in place because client registrations use absolute paths. Rerun the same command to update and restart the selected clients.
+Run `./install.sh` from a checkout to keep the installation under that checkout's `dist/` directory. Both modes pair the runtime and plugin files from the same release tag, verify the release archive against its SHA-256 checksum, and remove temporary downloads after installation. Keep the installation directory in place because client registrations use absolute paths. Rerun the same command to update and restart the selected clients.
 
 For a manual setup, extract the [release archive](https://github.com/ZsoltGajdacs/CodeQualityChecker/releases/latest) for your platform into a permanent directory and keep the server, workers, and bundled runtimes together. The executable serves MCP over stdio and writes logs to stderr. A Linux Codex MCP configuration uses the extracted executable path.
 
@@ -30,7 +30,7 @@ Each generated plugin contains its client manifest, `.mcp.json`, and a copy of t
 
 ## Install locally
 
-Run the shared installer from any working directory to rebuild the executable at `dist/cqc-osx-arm64/cqc` and refresh the skill for both clients. Both client CLIs must be on `PATH`.
+Run the shared installer from any working directory to rebuild the executable at `dist/cqc-osx-arm64/cqc` and refresh the skills for both clients. Both client CLIs must be on `PATH`.
 
 ```sh
 /absolute/path/to/CodeQualityChecker/scripts/install-plugin.sh
@@ -69,7 +69,7 @@ claude plugin install cqc@cqc-local-claude
 claude plugin details cqc@cqc-local-claude
 ```
 
-Restart Claude Code after installation or update. Type `/cqc:check-` and select `/cqc:check-uncommitted` or `/cqc:check-project`. For a temporary session without persistent installation, use `claude --plugin-dir /absolute/path/to/CodeQualityChecker/dist/cqc-plugins/claude/plugins/cqc`.
+Restart Claude Code after installation or update. Type `/cqc:check-` to see the static and active review skills. For a temporary session without persistent installation, use `claude --plugin-dir /absolute/path/to/CodeQualityChecker/dist/cqc-plugins/claude/plugins/cqc`.
 
 Codex:
 
@@ -79,9 +79,22 @@ codex plugin add cqc@cqc-local-codex
 codex plugin list
 ```
 
-Restart Codex, including the desktop app if used, and open a new chat so plugin skills and MCP tools load. Type `$cqc:check-` and choose `cqc:check-uncommitted` or `cqc:check-project` in the skill picker. Local plugin support depends on client version. Client formats follow the [Codex packaging guide](https://developers.openai.com/plugins/build/plugins) and [Claude plugin reference](https://code.claude.com/docs/en/plugins-reference).
+Restart Codex, including the desktop app if used, and open a new chat so plugin skills and MCP tools load. Type `$cqc:check-` to see the static and active review skills. Local plugin support depends on client version. Client formats follow the [Codex packaging guide](https://developers.openai.com/plugins/build/plugins) and [Claude plugin reference](https://code.claude.com/docs/en/plugins-reference).
 
-Each skill can be submitted on its own for a source-only review and also supports requested fixes with rechecks. Project-controlled restores, builds, and tests require user authorization. CQC reports scores separately by family and leaves missing coverage incomplete.
+CQC reports scores separately by family and leaves missing coverage incomplete. [Evidence and execution](evidence.md)
+
+## Migrate fixed-scope MCP calls
+
+The split is a breaking MCP input change. The four fixed-scope tools reject the `execute` field even when its value is `false`.
+
+| Previous request | Current request |
+| --- | --- |
+| `check_code_quality` with omitted `execute` or `execute: false` | Call `check_code_quality` and omit `execute` |
+| `check_uncommitted_changes_quality` with omitted `execute` or `execute: false` | Call `check_uncommitted_changes_quality` and omit `execute` |
+| `check_code_quality` with `execute: true` | Call `check_code_quality_active` and omit `execute` |
+| `check_uncommitted_changes_quality` with `execute: true` | Call `check_uncommitted_changes_quality_active` and omit `execute` |
+
+All four tools take `projectRoot` and optional `configPath` and `timeoutSeconds` in the nested `request`. Tools such as `check_all` that accept a configurable execution mode still use `execute`.
 
 ## Update, relocate, or remove
 
@@ -107,11 +120,11 @@ Restart the client after removal. These commands do not remove the separately ex
 
 Run `./scripts/verify-local.sh` to build the package and run the installer and plugin checks in order. [Local acceptance prerequisites](distribution.md#local-acceptance)
 
-The packaging tests verify path handling and output protection. The MCP smoke test starts the real server using both generated configurations, discovers nine tools, and exercises Java, C#, and TypeScript/React fixtures. It checks raw pages, bounded messages, hotspot scores, missing Java/C# coverage, resolved TypeScript dependencies, unsupported source handling, and unchanged fixture bytes. It also compares the generated skill with its canonical source.
+The packaging tests verify path handling and output protection. The MCP smoke test starts the real server using both generated configurations, discovers the tools, and exercises Java, C#, and TypeScript/React fixtures. It checks raw pages, bounded messages, hotspot scores, missing Java/C# coverage, resolved TypeScript dependencies, unsupported source handling, and unchanged fixture bytes. It also compares the generated skills with their canonical sources.
 
 The installer tests exercise the public entrypoints in a disposable checkout with build/client command stand-ins and the real package generator. They verify default build order, the configured MCP path, prebuilt overrides, refresh, and failures before settings changes. Client refresh commands run from a neutral temporary directory. Claude user marketplace declarations are checked in user settings, since its cached marketplace inventory can also contain project registrations.
 
-The client verifier uses temporary `CODEX_HOME` and `CLAUDE_CONFIG_DIR` directories, without copying credentials or calling a model. It checks persistent local installation and component discovery, plus all nine live MCP tools in Codex through its app-server protocol. Claude's inventory check is supplemented by the independent real-MCP smoke check. Run it from a context that permits local server processes.
+The client verifier uses temporary `CODEX_HOME` and `CLAUDE_CONFIG_DIR` directories, without copying credentials or calling a model. It checks persistent local installation and component discovery, plus the live MCP tool catalog in Codex through its app-server protocol. Claude's inventory check is supplemented by the independent real-MCP smoke check. Run it from a context that permits local server processes.
 
 For a missing server, restore the original complete extracted installation or regenerate with a valid path. A successful manifest check alone does not prove the server can start. Public-directory warnings about listing assets are separate from strict local plugin validation; public submission is deferred.
 

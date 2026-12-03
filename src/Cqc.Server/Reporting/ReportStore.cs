@@ -25,10 +25,13 @@ public sealed class ReportStore : IDisposable
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         timer = clock.CreateTimer(_ => Sweep(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
     }
-    public Task<ReportSummary> PublishAsync(AnalysisResponse report, CancellationToken token) => Publish(report, token);
-    public Task<ReportSummary> PublishAsync(InspectionResponse report, CancellationToken token, string scope = "repository") => Publish(report, token, scope);
+    public Task<ReportSummary> PublishAsync(AnalysisResponse report, CancellationToken token, string? activeFollowUpTool = null)
+        => Publish(report, token, (id, expiry) => ReportProjection.Summary(report, id, expiry, activeFollowUpTool));
+    public Task<ReportSummary> PublishAsync(InspectionResponse report, CancellationToken token, string scope = "repository")
+        => Publish(report, token, (id, expiry) => ReportProjection.Summary(report, id, expiry, scope));
 
-    private async Task<ReportSummary> Publish(object report, CancellationToken token, string scope = "repository")
+    private async Task<ReportSummary> Publish(object report, CancellationToken token,
+        Func<string, DateTimeOffset, ReportSummary> summarize)
     {
         await gate.WaitAsync(token);
         string? pending = null;
@@ -44,7 +47,7 @@ public sealed class ReportStore : IDisposable
             var now = clock.GetUtcNow();
             var expires = now + options.Retention;
             var families = report is AnalysisResponse analysis ? analysis.Results.Select(f => f.Family).ToArray() : [];
-            var summary = ReportProjection.Summary(report, id, expires, scope);
+            var summary = summarize(id, expires);
             token.ThrowIfCancellationRequested();
             Commit(new(id, pending, expires, bytes, rows, families, report is InspectionResponse), now);
             pending = null;
