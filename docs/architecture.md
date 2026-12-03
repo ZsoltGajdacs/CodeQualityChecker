@@ -85,7 +85,9 @@ Every new module needs real fixture coverage for identities, language constructs
 
 Java compact record constructors and initializer blocks currently produce explicit diagnostics and make their owning type incomplete rather than silently disappearing from a healthy score. Unresolved generated APIs and ambiguous dependency versions also prevent affected complete assessments.
 
-C# source options recognize static `LangVersion`/`DefineConstants` settings and ordinary DEBUG, TRACE, and target-framework symbols. Custom conditional configuration, imports/targets, custom compile-file selection, and multi-targeting that cannot be confidently evaluated produce explicit incomplete assessments. Source-only parsing does not execute MSBuild targets, source generators, or custom project tooling to infer configuration. Explicit execution can collect supported project reference evidence; it does not turn unsupported analysis constructs into a verified score.
+C# source-only analysis resolves compile membership from the discovered repository paths before constructing Roslyn compilations. It starts with nearest-project defaults and reads `EnableDefaultItems`, `EnableDefaultCompileItems`, and ordered `Compile Include`, `Exclude`, and `Remove` items with literal paths and globs. Linked files retain their physical paths. The static Debug profile starts with unset `GodotTargetPlatform` and `PresentationProbe` and supports quoted equality and inequality, parentheses, and `And`/`Or` in property and compile item conditions.
+
+C# source options recognize static `LangVersion` and `DefineConstants` settings and ordinary DEBUG, TRACE, and target-framework symbols. Unresolved conditions, ambiguous file ownership, multi-targeting, imports, and compile-affecting targets produce incomplete assessments within the affected scope. Source-only analysis reads project declarations without executing MSBuild, source generators, or custom tooling. Evidence-aware analysis retains its conservative compile-configuration checks and can collect supported project reference evidence through explicit execution.
 
 ## Determinism
 
