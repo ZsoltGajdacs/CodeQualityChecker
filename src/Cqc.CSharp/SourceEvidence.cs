@@ -32,18 +32,38 @@ internal static class SourceEvidence
         return new(syntaxComplete, true, semantic, semantic, context.VerifiedContext, []);
     }
 
-    internal static IEnumerable<SyntaxGap> Gaps(ParsedProject project, CancellationToken token)
+    internal static IEnumerable<Microsoft.CodeAnalysis.Diagnostic> ParserErrors(SyntaxTree tree, CancellationToken token) =>
+        tree.GetDiagnostics(token).Where(item => item.Severity == DiagnosticSeverity.Error);
+
+    internal static IEnumerable<SyntaxGap> Gaps(ProjectCompilation project, CancellationToken token)
     {
-        return project.Trees.SelectMany(tree => Gaps(tree, project, token));
+        return project.Source.Trees.SelectMany(tree => Gaps(tree, project, token));
     }
 
-    private static IEnumerable<SyntaxGap> Gaps(SyntaxTree tree, ParsedProject project, CancellationToken token)
+    private static IEnumerable<SyntaxGap> Gaps(SyntaxTree tree, ProjectCompilation compilation, CancellationToken token)
     {
+        var project = compilation.Source;
+        var unit = project.TopLevel.GetValueOrDefault(tree);
         foreach (var diagnostic in project.Options.Diagnostics)
             yield return new(tree.FilePath, diagnostic.Language ?? "csharp", project.ContextId, diagnostic.Code) { Message = diagnostic.Message };
-        foreach (var diagnostic in tree.GetDiagnostics(token).Where(item => item.Severity == DiagnosticSeverity.Error))
-            yield return new(tree.FilePath, "csharp", project.ContextId, "csharp.parse")
-            { Message = $"{diagnostic.Id}: {diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture)}", Location = SourceLocation.Of(diagnostic.Location) };
+        foreach (var diagnostic in unit?.ParseErrors ?? ParserErrors(tree, token))
+            yield return ParseGap(diagnostic, project, compilation.SourceOnly ? unit : null);
+        foreach (var gap in PrimaryConstructorGaps(tree, project, token))
+            yield return gap;
+        foreach (var gap in TopLevelGaps(unit, compilation))
+            yield return gap;
+    }
+
+    private static SyntaxGap ParseGap(Microsoft.CodeAnalysis.Diagnostic diagnostic, ParsedProject project, TopLevelUnit? unit)
+    {
+        var location = SourceLocation.Of(diagnostic.Location);
+        var message = $"{diagnostic.Id}: {diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture)}";
+        if (unit?.Contains(diagnostic) == true) return unit.Gap(project, message, location);
+        return new(location.File, "csharp", project.ContextId, "csharp.parse") { Message = message, Location = location };
+    }
+
+    private static IEnumerable<SyntaxGap> PrimaryConstructorGaps(SyntaxTree tree, ParsedProject project, CancellationToken token)
+    {
         var root = tree.GetRoot(token);
         foreach (var declaration in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
         {
@@ -54,8 +74,20 @@ internal static class SourceEvidence
                     Message = "The primary constructor requires C# " + minimum.ToDisplayString() + "."
                 };
         }
-        foreach (var statement in root.ChildNodes().OfType<GlobalStatementSyntax>())
-            yield return new(tree.FilePath, "csharp", project.ContextId, "csharp.unmodeled_executable")
+    }
+
+    private static IEnumerable<SyntaxGap> TopLevelGaps(TopLevelUnit? unit, ProjectCompilation compilation)
+    {
+        if (unit is null) yield break;
+        var project = compilation.Source;
+        if (compilation.SourceOnly)
+        {
+            if (unit.StaticProblem(project) is { } problem) yield return unit.Gap(project, problem, unit.Location);
+            yield break;
+        }
+
+        foreach (var statement in unit.Statements)
+            yield return new(unit.Tree.FilePath, "csharp", project.ContextId, "csharp.unmodeled_executable")
             {
                 Location = SourceLocation.Of(statement), Construct = "top-level statement",
                 Message = "CQC cannot measure the top-level statement."

@@ -14,11 +14,23 @@ internal sealed class FactCollector
 
     public void Collect(SyntaxTree tree, SourceAnalysisContext context)
     {
+        if (context.SourceOnly && context.Project.Source.TopLevel.GetValueOrDefault(tree) is { } unit)
+            CollectTopLevel(unit, context);
+
         foreach (var declaration in tree.GetRoot(context.Token).DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
         {
             if (context.Model.GetDeclaredSymbol(declaration, context.Token) is INamedTypeSymbol symbol)
                 CollectType(declaration, symbol, context);
         }
+    }
+
+    private void CollectTopLevel(TopLevelUnit unit, SourceAnalysisContext context)
+    {
+        var project = context.Project.Source;
+        var canMeasure = unit.CanMeasure(project);
+        var owner = TopLevelFacts.Owner(unit, project, canMeasure);
+        Types.Add(owner);
+        if (canMeasure) Executables.AddRange(TopLevelFacts.Collect(unit, owner, context.IsSharedSource));
     }
 
     private void CollectType(BaseTypeDeclarationSyntax declaration, INamedTypeSymbol symbol, SourceAnalysisContext context)

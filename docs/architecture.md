@@ -91,6 +91,8 @@ C# source options recognize static `LangVersion` and `DefineConstants` settings 
 
 The adapter measures authored primary constructors and initializers as structural executable facts. Shared source-only methods and executable facts carry a physical identity for scoring alongside their project-qualified identities. The scorers use the physical identity for findings and clone comparisons, and use the owning project for attribution.
 
+The parsed C# project supplies one inventory of top-level statements for Roslyn compilation setup, diagnostics, and executable collection. Source-only review attributes the entry-point body and its local functions to a file-based structural owner in each project. Authored class and method facts continue to drive hotspot and coverage attribution.
+
 ## Determinism
 
 For fixed source/build inputs, configuration, evidence, and tool versions, findings and scored results are reproducible. Paths are repository-relative; output sorting is ordinal; IDs are hashes of rule and entity/group identity. Results include schema/ruleset versions and fingerprints. Deterministic heuristics remain heuristics: recommendations require agent judgment.

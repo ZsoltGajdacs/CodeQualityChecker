@@ -11,7 +11,7 @@ public sealed class CSharpWorkerTests
     public async Task SourceWorkerPreservesSyntaxDiagnosticMessages()
     {
         using var workspace = FixtureWorkspace.Empty();
-        await ChangedScopeTests.Write(workspace, "Example.cs", "System.Console.WriteLine(123);");
+        await ChangedScopeTests.Write(workspace, "Example.cs", "if () System.Console.WriteLine(123);");
         var snapshot = new ProjectSnapshot(workspace.Root, ["Example.cs"], ["Example.cs"], [], "fingerprint", [])
         {
             SourceOnly = true
@@ -22,7 +22,9 @@ public sealed class CSharpWorkerTests
         Assert.Equal(0, exit);
         Assert.Equal("1", response.GetProperty("schemaVersion").GetString());
         var gap = Assert.Single(response.GetProperty("result").GetProperty("syntaxGaps").EnumerateArray());
-        Assert.Equal("CQC cannot measure the top-level statement.", gap.GetProperty("workerMessage").GetString());
+        Assert.StartsWith("CS1525:", gap.GetProperty("workerMessage").GetString());
+        Assert.False(gap.GetProperty("unknownEntities").GetBoolean());
+        Assert.Contains("<top-level>", gap.GetProperty("typeId").GetString());
         Assert.False(gap.TryGetProperty("message", out _));
     }
 

@@ -16,7 +16,8 @@ import tempfile
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures'
-CASES = ('mixed', 'csharp', 'csharp-shared', 'java', 'typescript', 'maven-reactor', 'maven-generated')
+TOP_LEVEL_CASES = ('csharp-top-level', 'csharp-top-level-type-change', 'csharp-top-level-invalid')
+CASES = ('mixed', 'csharp', 'csharp-shared', *TOP_LEVEL_CASES, 'java', 'typescript', 'maven-reactor', 'maven-generated')
 TOOLS = ('inspect_project', 'check_code_quality', 'check_uncommitted_changes_quality',
          'check_test_quality', 'check_duplication', 'check_dependencies', 'check_hotspots', 'check_all')
 PAGE_TOOL = 'get_report_page'
@@ -40,9 +41,11 @@ def git(root, *arguments):
 
 
 def copy_case(case, root):
-    origin = FIXTURES / case if case not in ('csharp', 'java') else FIXTURES / 'mixed' / case
+    origin = case if case not in ('csharp', 'java') else f'mixed/{case}'
+    if case in TOP_LEVEL_CASES:
+        origin = 'csharp-top-level'
     ignored = shutil.ignore_patterns('bin', 'obj', 'target', 'node_modules', '.cqc', '.git')
-    shutil.copytree(origin, root, ignore=ignored)
+    shutil.copytree(FIXTURES / origin, root, ignore=ignored)
     if case == 'mixed':
         shutil.copytree(FIXTURES / 'typescript', root / 'typescript', ignore=ignored)
     git(root, 'init', '--quiet')
@@ -55,6 +58,8 @@ def copy_case(case, root):
         shared.write_text(shared.read_text(encoding='utf-8').replace('offset > 2', 'offset > 3')
                           .replace('12 + 3 * 4', '12 + 3 * 6')
                           .replace('value += 11;', 'value += 12;'), encoding='utf-8')
+    if case in TOP_LEVEL_CASES:
+        change_top_level_checkout(case, root)
 
 
 def change_mixed_checkout(root):
@@ -67,6 +72,19 @@ def change_mixed_checkout(root):
     git(root, 'add', cs_file)
     (root / 'typescript/src/state/untracked.ts').write_text('export const twice = (n: number) => 2 * n;\n',
                                                             encoding='utf-8')
+
+
+def change_top_level_checkout(case, root):
+    program = root / 'First/Program.cs'
+    source = program.read_text(encoding='utf-8')
+    edits = {
+        'csharp-top-level': [('args.Length > 0 ? 1 : 0', 'args.Length > 0 ? 2 : 0'), ('value += 3;', 'value += 4;')],
+        'csharp-top-level-type-change': [('value > 0 ? value : 0', 'value > 0 ? value : 1')],
+        'csharp-top-level-invalid': [('if (value == 1)', 'if (value == )'), ('value += 3;', 'value += 4;')],
+    }
+    for before, after in edits[case]:
+        source = source.replace(before, after)
+    program.write_text(source, encoding='utf-8')
 
 
 def fingerprint_checkout(root):
@@ -235,8 +253,67 @@ def run_case(sessions, case, root, tools):
 def compare_tool(sessions, label, name, arguments):
     reference, candidate = [capture(session, name, arguments) for session in sessions]
     compare_at(f'{label}/{name}', reference, candidate)
-    if label == 'csharp-shared' and name == 'check_uncommitted_changes_quality':
-        verify_shared_csharp(candidate['raw'])
+    if name == 'check_uncommitted_changes_quality':
+        verify_changed_fixture(label, candidate['raw'])
+
+
+def verify_changed_fixture(label, report):
+    checks = {
+        'csharp-shared': verify_shared_csharp,
+        'csharp-top-level': verify_top_level,
+        'csharp-top-level-type-change': verify_top_level_type_change,
+        'csharp-top-level-invalid': verify_invalid_top_level,
+    }
+    if label in checks:
+        checks[label](report)
+
+
+def verify_top_level(report):
+    results = {family['family']: family for family in report['results']}
+    code = results['code']
+    if (code['status'], code['scoredFileCount']) != ('complete', 1):
+        raise AssertionError('The changed entry-point file must receive one static complexity score')
+    complexities = sorted(finding['message'].split()[2] for finding in code['findings'])
+    if complexities != ['2', '3']:
+        raise AssertionError(f'Expected two touched executable complexity findings, got {complexities}')
+    verify_top_level_clone(results['duplication'])
+
+
+def verify_top_level_clone(duplication):
+    if duplication['status'] != 'complete':
+        raise AssertionError('The valid entry point must allow duplication scoring')
+    verify_local_function_clone(duplication['findings'])
+
+
+def verify_local_function_clone(findings):
+    if len(findings) != 1:
+        raise AssertionError('Only the independent local functions should form a duplicate group')
+    clone = findings[0]
+    sites = {(location['file'], location['startLine']) for location in clone['locations']}
+    if sites != {('First/Program.cs', 8), ('Second/Program.cs', 8)}:
+        raise AssertionError(f'Expected the two local function sources in the clone group, got {sites}')
+
+
+def verify_top_level_type_change(report):
+    results = {family['family']: family for family in report['results']}
+    code = results['code']
+    if (code['status'], code['scoredFileCount'], len(code['findings'])) != ('complete', 1, 1):
+        raise AssertionError('The type-only change should have one complexity finding')
+    if '.Fallback(' not in code['findings'][0]['message']:
+        raise AssertionError('The type-only change must select the authored class method')
+    if results['duplication']['status'] != 'complete':
+        raise AssertionError('The unchanged entry point must not prevent duplication scores')
+
+
+def verify_invalid_top_level(report):
+    results = {family['family']: family for family in report['results']}
+    duplication = results['duplication']
+    if (results['code']['status'], duplication['status']) != ('incomplete', 'incomplete'):
+        raise AssertionError('A malformed entry point must leave the affected structural assessments incomplete')
+    verify_local_function_clone(duplication['findings'])
+    diagnostics = {(item['code'], item.get('file')) for item in report['diagnostics']}
+    if ('csharp.parse', 'First/Program.cs') not in diagnostics:
+        raise AssertionError('The malformed entry point must retain its scoped parser diagnostic')
 
 
 def verify_shared_csharp(report):

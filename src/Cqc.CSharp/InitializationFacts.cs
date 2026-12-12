@@ -2,17 +2,11 @@ using Cqc.Core;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Text;
 
 namespace Cqc.CSharp;
 
 internal static class InitializationFacts
 {
-    private sealed record Region(string Kind, SyntaxNode Anchor, SyntaxNode[] Bodies)
-    {
-        public int End { get; init; } = Anchor.Span.End;
-    }
-
     public static IEnumerable<ExecutableFact> InType(TypeDeclarationSyntax declaration, string typeId, SourceAnalysisContext context)
     {
         if (PrimaryConstructor(declaration, context.Options.ParseOptions) is { } region)
@@ -26,7 +20,7 @@ internal static class InitializationFacts
         }
     }
 
-    private static Region? PrimaryConstructor(TypeDeclarationSyntax declaration, CSharpParseOptions options)
+    private static ExecutableRegion? PrimaryConstructor(TypeDeclarationSyntax declaration, CSharpParseOptions options)
     {
         if (declaration.ParameterList is not { } parameters) return null;
         if (!SourceEvidence.NoErrors(parameters)) return null;
@@ -50,20 +44,6 @@ internal static class InitializationFacts
     private static IEnumerable<(string, EqualsValueClauseSyntax)> FieldInitializers(string kind, VariableDeclarationSyntax declaration) =>
         declaration.Variables.Select(variable => variable.Initializer).OfType<EqualsValueClauseSyntax>().Select(initializer => (kind, initializer));
 
-    private static ExecutableFact Create(Region region, string typeId, SourceAnalysisContext context)
-    {
-        var anchor = region.Anchor;
-        var nodes = region.Bodies.SelectMany(ExecutableSyntax.Nodes).ToArray();
-        var tree = anchor.SyntaxTree;
-        var location = tree.GetLocation(TextSpan.FromBounds(anchor.SpanStart, region.End));
-        return new()
-        {
-            Id = FormattableString.Invariant($"{typeId}#{region.Kind}@{tree.FilePath}:{anchor.SpanStart}"),
-            TypeId = typeId, Language = "csharp", Kind = region.Kind, Location = SourceLocation.Of(location),
-            Complexity = ExecutableSyntax.Complexity(nodes), NodeCount = nodes.Length,
-            Fingerprints = StructuralFingerprint.Create(nodes),
-            DuplicationLines = DuplicationLineCount.Measure(tree, region.Bodies),
-            SourceIdentity = ExecutableSyntax.SharedSourceIdentity(anchor, anchor.SpanStart, context.IsSharedSource)
-        };
-    }
+    private static ExecutableFact Create(ExecutableRegion region, string typeId, SourceAnalysisContext context) =>
+        region.Measure(typeId, ExecutableSyntax.SharedSourceIdentity(region.Anchor, region.Anchor.SpanStart, context.IsSharedSource));
 }

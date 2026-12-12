@@ -35,16 +35,16 @@ public sealed class StaticReviewRegressionTests
     }
 
     [Fact]
-    public async Task SourceOnlyDiagnosticsReportTopLevelStatementsAndConfigurationReasons()
+    public async Task SourceOnlyDiagnosticsReportTopLevelOrderingAndConfigurationReasons()
     {
         using var workspace = FixtureWorkspace.Empty();
         await ChangedScopeTests.Write(workspace, "Program.cs", """
-            System.Console.WriteLine(1);
             class Example(int value)
             {
                 int field = value;
                 int Property { get; } = value;
             }
+            System.Console.WriteLine(1);
             """);
         Directory.CreateDirectory(Path.Combine(workspace.Root, "Configured"));
         await ChangedScopeTests.Write(workspace, "Configured/App.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
@@ -57,8 +57,9 @@ public sealed class StaticReviewRegressionTests
         var page = await McpTests.Read(client, "get_report_page",
             new { reportId = McpTests.ReportId(summary), section = "diagnostics" }, timeout.Token);
         var diagnostics = page.GetProperty("items").EnumerateArray().ToArray();
-        var construct = Assert.Single(diagnostics, item => Matches(item, "Program.cs", "csharp.unmodeled_executable"));
-        Assert.Equal(1, construct.GetProperty("location").GetProperty("startLine").GetInt32());
+        var construct = Assert.Single(diagnostics, item => Matches(item, "Program.cs", "csharp.parse"));
+        Assert.Equal(6, construct.GetProperty("location").GetProperty("startLine").GetInt32());
+        Assert.StartsWith("CS8803:", construct.GetProperty("message").GetString());
         Assert.Equal("top-level statement", construct.GetProperty("construct").GetString());
         Assert.Contains(diagnostics, item => Matches(item, "Configured/App.cs", "csharp.compile_configuration")
             && item.GetProperty("message").GetString()!.Contains("TargetFramework", StringComparison.Ordinal));

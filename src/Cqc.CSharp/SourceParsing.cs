@@ -7,6 +7,7 @@ namespace Cqc.CSharp;
 internal sealed record ParsedProject(string Path, SourceOptions Options, SyntaxTree[] Trees, SyntaxTree? Imports)
 {
     public string ContextId => "csharp:" + Path;
+    public IReadOnlyDictionary<SyntaxTree, TopLevelUnit> TopLevel { get; init; } = new Dictionary<SyntaxTree, TopLevelUnit>();
 }
 
 internal sealed record ParsedSources(ParsedProject[] Projects, SyntaxGap[] MembershipGaps, IReadOnlySet<string> SharedFiles);
@@ -33,7 +34,7 @@ internal static class SourceParsing
             var options = SourceOptions.FromSettings(projectSettings, module, !snapshot.SourceOnly && ownership.IsAmbiguous(module));
             var trees = await sourceTrees.ReadAsync(membership.Files[path], options.ParseOptions);
             var imports = options.ImplicitUsings ? ImplicitImports.Create(options.ParseOptions) : null;
-            projects.Add(new(path, options, trees, imports));
+            projects.Add(new(path, options, trees, imports) { TopLevel = TopLevelUnit.Discover(trees, token) });
         }
         return new(projects.ToArray(), membership.Gaps, membership.SharedFiles);
     }

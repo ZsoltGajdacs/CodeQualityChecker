@@ -24,7 +24,7 @@ public sealed class CSharpAnalyzer : ILanguageAnalyzer, ILanguageExecution, ILan
         var collector = Collect(projects, sharedFiles, cancellationToken);
         var diagnostics = projects.SelectMany(project => project.Diagnostics).Distinct().ToArray();
         var semanticComplete = diagnostics.Length == 0;
-        var gaps = sources.SelectMany(source => SourceEvidence.Gaps(source, cancellationToken)).Concat(membershipGaps).Distinct().ToArray();
+        var gaps = projects.SelectMany(project => SourceEvidence.Gaps(project, cancellationToken)).Concat(membershipGaps).Distinct().ToArray();
         var sonar = snapshot.RunSonar ? await CSharpSonar.AnalyzeAsync(projects, snapshot.SelectedFiles, cancellationToken) : null;
         return new(collector.Types.OrderBy(type => type.Location.File, StringComparer.Ordinal).ThenBy(type => type.Location.StartLine).ToArray(),
             collector.Methods.OrderBy(method => method.Location.File, StringComparer.Ordinal).ThenBy(method => method.Location.StartLine).ToArray(),

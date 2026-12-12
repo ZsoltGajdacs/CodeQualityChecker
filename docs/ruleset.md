@@ -23,6 +23,8 @@ TypeScript analyzes top-level module statements for static complexity and exclud
 
 C# primary constructors have a base complexity of one and count decisions in explicit base arguments. Each non-const field initializer, property initializer, and event initializer is measured as its own authored expression. Duplication thresholds apply to those expressions and to explicit primary-constructor base arguments. Parameter declarations, default arguments, and compiler-synthesized members contribute no body code.
 
+C# source-only review measures top-level statements as one entry-point body for static complexity. Local functions within that body are measured separately and can qualify for duplication. The combined entry-point body is excluded from clone matching. A changed line within the entry-point span selects that body, and a change confined to a following type selects its own authored code.
+
 Similarity uses Jaccard sets of structural fingerprints, with threshold 0.82. Qualifying pairs form connected groups. A group deducts once per affected class or file. A connected group can contain nonadjacent members below the pair threshold. Names and literal values normalize away. Language constructs, operators, and call names remain meaningful. Compare Java with Java and C# with C#.
 
 In source-only C# review, a linked body can appear in several project contexts. Each active syntax variant can match independent authored code. A body cannot match itself across project contexts, and a finding shared by equivalent project instances deducts once from the file score.
