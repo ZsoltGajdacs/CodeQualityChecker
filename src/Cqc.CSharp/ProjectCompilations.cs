@@ -1,7 +1,6 @@
 using Cqc.Core;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Diagnostic = Cqc.Core.Diagnostic;
 
 namespace Cqc.CSharp;
@@ -81,9 +80,8 @@ internal sealed class ProjectCompilations(ProjectSnapshot snapshot, ParsedProjec
     private CSharpCompilation CreateCompilation(ParsedProject source, IEnumerable<MetadataReference> metadata)
     {
         var trees = source.Imports is null ? source.Trees : source.Trees.Append(source.Imports);
-        var topLevel = source.Trees.Any(tree => tree.GetRoot(token).ChildNodes().OfType<GlobalStatementSyntax>().Any());
         return CSharpCompilation.Create(source.Options.AssemblyName, trees, metadata,
-            new CSharpCompilationOptions(topLevel ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+            new CSharpCompilationOptions(source.TopLevel.Count != 0 ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
     }
 
     private IEnumerable<Diagnostic> CompilationDiagnostics(ParsedProject project, CSharpCompilation compilation) =>

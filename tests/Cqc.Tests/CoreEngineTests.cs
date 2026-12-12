@@ -107,6 +107,48 @@ public sealed class CoreEngineTests
     }
 
     [Fact]
+    public void SharedDuplicateVariantsNeverMatchTheirOwnSourceAndMergeEquivalentGroups()
+    {
+        var first = Method("A.m()", "A") with { Location = new("Shared.cs", 2, 8), SourceIdentity = "Shared.cs:18" };
+        var alias = first with { Id = "Alias.m()", TypeId = "Alias" };
+        var alternative = first with { Id = "Variant.m()", TypeId = "Variant", Fingerprints = ["x", "y", "z"] };
+        var noSelfMatch = Evaluate(Facts([first, alias, alternative]), "duplication",
+            new() { SourceOnly = true, Config = new() { DuplicateSimilarity = 0 } });
+        Assert.Empty(noSelfMatch.Findings);
+
+        var other = first with { Id = "B.m()", TypeId = "B", Location = new("Other.cs", 3, 9), SourceIdentity = "Other.cs:29" };
+        var otherAlternative = other with { Id = "BVariant.m()", TypeId = "BVariant", Fingerprints = alternative.Fingerprints };
+        var result = Evaluate(Facts([first, alias, alternative, other, otherAlternative]), "duplication", new() { SourceOnly = true });
+        Assert.Collection(result.Findings, finding =>
+        {
+            Assert.Equal(new[] { "A", "Alias", "B", "BVariant", "Variant" }, finding.EntityIds);
+            Assert.Equal(new[] { other.Location, first.Location }, finding.Locations);
+            Assert.Contains("2 methods", finding.Message);
+        });
+        Assert.All(result.Entities, entity => Assert.Equal(9, entity.Score));
+    }
+
+    [Fact]
+    public void SharedComplexityDeductsOnceAndKeepsOnlyQualifyingProjectOrigins()
+    {
+        var first = Method("A.m()", "A", new() { Complexity = 12 }) with
+        {
+            Location = new("Shared.cs", 2, 8), SourceIdentity = "Shared.cs:18"
+        };
+        var higher = first with { Id = "B.m()", TypeId = "B", Complexity = 15 };
+        var lower = first with { Id = "C.m()", TypeId = "C", Complexity = 1 };
+        var result = Evaluate(Facts([first, higher, lower]), "code", new() { SourceOnly = true });
+        Assert.Collection(result.Findings, finding =>
+        {
+            Assert.Equal(new[] { "A", "B" }, finding.EntityIds);
+            Assert.Equal(new[] { first.Location }, finding.Locations);
+            Assert.Equal("Cyclomatic complexity 15 exceeds 8. Method: B.m()", finding.Message);
+        });
+        Assert.Equal(10, Class(result, "C").StaticComplexity?.Score);
+        Assert.Equal(9, Assert.Single(result.Entities, e => e.Kind == "file").StaticComplexity?.Score);
+    }
+
+    [Fact]
     public void CyclesAndBoundaryViolationsAreLocatedAgainstSelectedFiles()
     {
         var facts = Facts([Method("A.m()", "A"), Method("B.m()", "B")],
@@ -212,6 +254,7 @@ public sealed class CoreEngineTests
         public CoverageEvidence? Evidence { get; init; }
         public QualityConfig Config { get; init; } = new();
         public string[]? Selected { get; init; }
+        public bool SourceOnly { get; init; }
     }
 
     private static EntityScore Class(FamilyResult result, string id) => Assert.Single(result.Entities, e => e.Kind == "class" && e.EntityId == id);
@@ -229,7 +272,7 @@ public sealed class CoreEngineTests
     {
         options ??= new();
         var files = facts.Types.Select(t => t.Location.File).Distinct().Order(StringComparer.Ordinal).ToArray();
-        var snapshot = new ProjectSnapshot("/repo", files, options.Selected ?? files, [], "source", []);
+        var snapshot = new ProjectSnapshot("/repo", files, options.Selected ?? files, [], "source", []) { SourceOnly = options.SourceOnly };
         return Assert.Single(QualityEngine.Evaluate(new() { Snapshot = snapshot, Facts = facts, Config = options.Config,
             Evidence = options.Evidence, ConfigurationFingerprint = "config", Families = [family] }));
     }

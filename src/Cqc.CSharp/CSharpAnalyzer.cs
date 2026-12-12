@@ -19,12 +19,12 @@ public sealed class CSharpAnalyzer : ILanguageAnalyzer, ILanguageExecution, ILan
 
     public async Task<AnalysisFacts> AnalyzeAsync(ProjectSnapshot snapshot, CancellationToken cancellationToken)
     {
-        var (sources, membershipGaps) = await SourceParsing.ReadAsync(snapshot, cancellationToken);
+        var (sources, membershipGaps, sharedFiles) = await SourceParsing.ReadAsync(snapshot, cancellationToken);
         var projects = new ProjectCompilations(snapshot, sources, cancellationToken).Build();
-        var collector = Collect(projects, cancellationToken);
+        var collector = Collect(projects, sharedFiles, cancellationToken);
         var diagnostics = projects.SelectMany(project => project.Diagnostics).Distinct().ToArray();
         var semanticComplete = diagnostics.Length == 0;
-        var gaps = sources.SelectMany(source => SourceEvidence.Gaps(source, cancellationToken)).Concat(membershipGaps).Distinct().ToArray();
+        var gaps = projects.SelectMany(project => SourceEvidence.Gaps(project, cancellationToken)).Concat(membershipGaps).Distinct().ToArray();
         var sonar = snapshot.RunSonar ? await CSharpSonar.AnalyzeAsync(projects, snapshot.SelectedFiles, cancellationToken) : null;
         return new(collector.Types.OrderBy(type => type.Location.File, StringComparer.Ordinal).ThenBy(type => type.Location.StartLine).ToArray(),
             collector.Methods.OrderBy(method => method.Location.File, StringComparer.Ordinal).ThenBy(method => method.Location.StartLine).ToArray(),
@@ -32,19 +32,24 @@ public sealed class CSharpAnalyzer : ILanguageAnalyzer, ILanguageExecution, ILan
         {
             Contexts = projects.Select(project => project.Context).ToArray(),
             SyntaxGaps = gaps,
+            Executables = collector.Executables.OrderBy(executable => executable.Location.File, StringComparer.Ordinal)
+                .ThenBy(executable => executable.Location.StartLine).ToArray(),
             ClassDeclarations = collector.ClassDeclarations.ToArray(),
             Sonar = sonar
         };
     }
 
-    private static FactCollector Collect(ProjectCompilation[] projects, CancellationToken token)
+    private static FactCollector Collect(ProjectCompilation[] projects, IReadOnlySet<string> sharedFiles, CancellationToken token)
     {
         var collector = new FactCollector();
         foreach (var project in projects)
             foreach (var tree in project.Source.Trees)
             {
                 token.ThrowIfCancellationRequested();
-                collector.Collect(tree, new(project.Compilation.GetSemanticModel(tree), token, project));
+                collector.Collect(tree, new(project.Compilation.GetSemanticModel(tree), token, project)
+                {
+                    IsSharedSource = sharedFiles.Contains(tree.FilePath)
+                });
             }
         return collector;
     }

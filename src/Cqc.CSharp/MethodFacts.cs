@@ -7,11 +7,11 @@ internal static class MethodFacts
 {
     public static MethodFact Create(SyntaxNode declaration, IMethodSymbol symbol, SourceAnalysisContext context, bool testType)
     {
-        var nodes = MethodDeclarations.BodyNodes(declaration).ToArray();
+        var nodes = ExecutableSyntax.Nodes(declaration).Skip(1).ToArray();
         var measurement = MethodMeasurement.Read(nodes);
         var fingerprints = StructuralFingerprint.Create(declaration, symbol, nodes);
         var resolution = context.SourceOnly ? MethodResolution.NotAttempted : MethodResolution.Read(declaration, nodes, symbol, context);
-        var syntax = context.Options.Complete && !declaration.GetDiagnostics().Any(x => x.Severity == DiagnosticSeverity.Error);
+        var syntax = context.Options.Complete && SourceEvidence.NoErrors(declaration);
         var evidence = new EvidenceState(syntax, resolution.IdentityComplete, resolution.CallsComplete,
             resolution.CallsComplete, context.VerifiedContext, []);
         var complete = syntax && resolution.IdentityComplete && resolution.CallsComplete && context.VerifiedContext;
@@ -25,7 +25,9 @@ internal static class MethodFacts
             fingerprints, measurement.NodeCount, complete, CoverageSignature: context.SourceOnly ? null : name)
         {
             ContextId = context.ContextId, QualifiedName = name, Evidence = evidence,
-            DuplicationLines = DuplicationLineCount.Measure(MethodDeclarations.Body(declaration))
+            DuplicationLines = DuplicationLineCount.Measure(MethodDeclarations.Body(declaration)),
+            SourceIdentity = ExecutableSyntax.SharedSourceIdentity(declaration,
+                MethodDeclarations.SourceAnchor(declaration).SpanStart, context.IsSharedSource)
         };
     }
 }

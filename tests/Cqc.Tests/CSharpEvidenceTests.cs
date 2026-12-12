@@ -68,7 +68,7 @@ public sealed class CSharpEvidenceTests
     }
 
     [Fact]
-    public async Task UnmodeledInitializersBlockTypeStaticScoresWithoutLosingMethodMetrics()
+    public async Task InitializersProduceStaticFactsWithoutChangingMethodCoverageRequirements()
     {
         using var workspace = FixtureWorkspace.Empty();
         await File.WriteAllTextAsync(Path.Combine(workspace.Root, "Sample.cs"), """
@@ -80,11 +80,15 @@ public sealed class CSharpEvidenceTests
             """);
         var facts = await new CSharpAnalyzer().AnalyzeAsync(await workspace.Discover(), CancellationToken.None);
         Assert.True(Assert.Single(facts.Methods).Evidence?.Syntax);
-        Assert.False(Assert.Single(facts.Types).Evidence?.Syntax);
-        Assert.Contains(facts.SyntaxGaps, gap => gap.Code == "csharp.unmodeled_executable");
+        Assert.True(Assert.Single(facts.Types).Evidence?.Syntax);
+        Assert.Equal(2, Assert.Single(facts.Executables).Complexity);
+        Assert.Empty(facts.SyntaxGaps);
         var result = await new AnalysisService([new CSharpAnalyzer()]).AnalyzeAsync(new() { ProjectRoot = workspace.Root },
             ["code"], CancellationToken.None);
-        Assert.Null(Assert.Single(Assert.Single(result.Results).Entities, entity => entity.Kind == "class").StaticComplexity?.Score);
+        var type = Assert.Single(Assert.Single(result.Results).Entities, entity => entity.Kind == "class");
+        Assert.Equal(10, type.StaticComplexity?.Score);
+        Assert.Null(type.Score);
+        Assert.Contains("coverage.missing", type.Blockers);
     }
     [Fact]
     public async Task DelegateMethodGroupsRetainHelpersAndIndirectCallsBlockCompleteScores()

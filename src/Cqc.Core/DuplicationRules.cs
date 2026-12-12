@@ -7,8 +7,7 @@ internal static class DuplicationRules
         var minLines = Math.Max(QualityConfig.MinimumDuplicateLines, config.DuplicateMinLines);
         var eligible = context.Index.Executables.Where(executable => Eligible(executable, minLines, config.DuplicateMinNodes))
             .DistinctBy(executable => executable.Id, StringComparer.Ordinal).ToArray();
-        var matches = new DuplicateCandidates(eligible, context.CancellationToken).Matches(config.DuplicateSimilarity).ToArray();
-        var groups = Findings(eligible, matches).ToArray();
+        var groups = DuplicateGroups.Find(eligible, config.DuplicateSimilarity, context.CancellationToken).ToArray();
         var findings = groups.Select(group => group.Finding).ToArray();
         var origins = groups.ToDictionary(group => group.Finding.Id, group => group.Origins, StringComparer.Ordinal);
         var incompleteTypes = context.Facts.Types.Where(type => context.Structure.IncompleteLanguages.Contains(type.Language))
@@ -50,27 +49,5 @@ internal static class DuplicationRules
     private static bool Eligible(StructuralExecutable executable, int minLines, int minNodes)
         => executable.Syntax && executable.DuplicationLines >= minLines
             && executable.NodeCount >= minNodes && executable.Fingerprints.Length > 0;
-
-    private static IEnumerable<LocatedFinding> Findings(StructuralExecutable[] executables, DuplicateMatch[] matches)
-    {
-        var byId = executables.ToDictionary(executable => executable.Id, StringComparer.Ordinal);
-        var links = matches.Select(match => (match.Left.Id, match.Right.Id));
-        var groups = GraphAlgorithms.Components(byId.Keys, links, false).Where(group => group.Length > 1).ToArray();
-        var owners = groups.SelectMany((group, index) => group.Select(id => (id, index)))
-            .ToDictionary(entry => entry.id, entry => entry.index, StringComparer.Ordinal);
-        var minimums = matches.GroupBy(match => owners[match.Left.Id]).ToDictionary(group => group.Key, group => group.Min(match => match.Similarity));
-        return groups.Select((group, index) => GroupFinding(group, byId, minimums[index]));
-    }
-
-    private static LocatedFinding GroupFinding(string[] group, Dictionary<string, StructuralExecutable> byId, double minimum)
-    {
-        var members = group.Select(id => byId[id]).ToArray();
-        var kind = members.All(executable => executable.IsMethod) ? "methods" : "executable bodies";
-        var finding = RuleContext.Finding(new() { Rule = "duplication.group", Key = string.Join("|", group),
-            Message = FormattableString.Invariant($"Structural duplicate group with {group.Length} {kind}; minimum qualifying pair similarity {minimum:0.###}."),
-            Advice = "Inspect all locations and extract shared behavior only when it improves cohesion; parameterized test cases may be intentional.",
-            Entities = members.Select(executable => executable.TypeId), Locations = members.Select(executable => executable.Location) });
-        return new(finding, members.Select(executable => new FindingOrigin(executable.TypeId, executable.Location)).ToArray());
-    }
 
 }

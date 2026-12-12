@@ -97,6 +97,7 @@ struct Executable<'a> {
     fingerprints: &'a [String],
     node_count: i32,
     duplication_lines: Option<i32>,
+    source_identity: Option<&'a str>,
     syntax: bool,
     method: Option<&'a MethodFact>,
 }
@@ -112,6 +113,7 @@ impl<'a> Executable<'a> {
             fingerprints: &method.fingerprints,
             node_count: method.node_count,
             duplication_lines: method.duplication_lines,
+            source_identity: method.source_identity.as_deref(),
             syntax: method
                 .evidence
                 .as_ref()
@@ -246,6 +248,7 @@ impl<'a> Context<'a> {
                 fingerprints: &executable.fingerprints,
                 node_count: executable.node_count,
                 duplication_lines: executable.duplication_lines,
+                source_identity: executable.source_identity.as_deref(),
                 syntax: true,
                 method: None,
             }))

@@ -1,5 +1,4 @@
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Cqc.CSharp;
@@ -22,14 +21,15 @@ internal static class MethodDeclarations
         _ => null
     };
 
-    public static IEnumerable<SyntaxNode> BodyNodes(SyntaxNode method) => method.DescendantNodes(descendIntoChildren: node =>
-        ReferenceEquals(node, method) || OwnsChildren(node));
-
-    public static IEnumerable<SyntaxToken> BodyCodeTokens(SyntaxNode body) =>
-        body.DescendantTokens(descendIntoChildren: OwnsChildren)
-            .Where(token => !token.IsMissing && token.Kind() is not (SyntaxKind.OpenBraceToken or SyntaxKind.CloseBraceToken));
-
-    private static bool OwnsChildren(SyntaxNode node) => node is not (LocalFunctionStatementSyntax or BaseTypeDeclarationSyntax);
+    public static SyntaxToken SourceAnchor(SyntaxNode declaration) => declaration switch
+    {
+        BaseMethodDeclarationSyntax method => method.ParameterList.OpenParenToken,
+        LocalFunctionStatementSyntax local => local.ParameterList.OpenParenToken,
+        AccessorDeclarationSyntax accessor => accessor.Keyword,
+        PropertyDeclarationSyntax property => property.Identifier,
+        IndexerDeclarationSyntax indexer => indexer.ThisKeyword,
+        _ => declaration.GetFirstToken()
+    };
 
     public static IMethodSymbol? Symbol(SyntaxNode declaration, SemanticModel model, CancellationToken token) =>
         model.GetDeclaredSymbol(declaration, token) switch

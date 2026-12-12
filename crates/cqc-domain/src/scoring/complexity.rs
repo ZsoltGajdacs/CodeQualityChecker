@@ -1,6 +1,6 @@
 mod production;
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use crate::{FamilyResult, MethodFact, TypeFact};
 
 use super::aggregation::{Contribution, Family, SelectedEvidence, finish};
-use super::{Context, Executable, LocatedFinding, Origin};
+use super::{Context, Executable, LocatedFinding, Origin, ordinal};
 pub(super) use production::production;
 
 struct Complexity<'a> {
@@ -117,13 +117,7 @@ pub(super) fn structural(context: &Context<'_>) -> FamilyResult {
         evidence
     };
     let mut family = Family::new("code", types);
-    family.findings = complexity
-        .executables
-        .iter()
-        .copied()
-        .filter(|executable| executable.syntax)
-        .filter_map(|executable| complexity_finding(context, executable))
-        .collect();
+    family.findings = structural_findings(context, &complexity.executables);
     family.contributions = complexity
         .executables
         .iter()
@@ -166,29 +160,88 @@ fn syntax_blockers(syntax: bool) -> Vec<&'static str> {
     }
 }
 
+fn structural_findings<'a>(
+    context: &Context<'_>,
+    executables: &[Executable<'a>],
+) -> Vec<LocatedFinding<'a>> {
+    let threshold = context.input.config.complexity_threshold;
+    let mut findings = Vec::new();
+    let mut shared = BTreeMap::<_, Vec<_>>::new();
+    for executable in executables
+        .iter()
+        .copied()
+        .filter(|body| body.syntax && body.complexity > threshold)
+    {
+        match executable.source_identity {
+            Some(source) if context.includes(executable.location) => {
+                shared.entry(source).or_default().push(executable);
+            }
+            Some(_) => {}
+            None => findings.extend(complexity_finding(context, executable)),
+        }
+    }
+    for (source, bodies) in shared {
+        let representative = bodies
+            .iter()
+            .copied()
+            .min_by(|left, right| {
+                right
+                    .complexity
+                    .cmp(&left.complexity)
+                    .then_with(|| ordinal(left.id, right.id))
+            })
+            .expect("shared complexity violation");
+        let origins = bodies
+            .iter()
+            .map(|body| Origin::new(body.type_id, body.location))
+            .collect();
+        findings.push(complexity_violation(
+            context,
+            representative,
+            &format!("source:{source}"),
+            origins,
+        ));
+    }
+    findings
+}
+
 fn complexity_finding<'a>(
     context: &Context<'_>,
     executable: Executable<'a>,
 ) -> Option<LocatedFinding<'a>> {
+    (executable.complexity > context.input.config.complexity_threshold).then(|| {
+        complexity_violation(
+            context,
+            executable,
+            executable.id,
+            vec![Origin::new(executable.type_id, executable.location)],
+        )
+    })
+}
+
+fn complexity_violation<'a>(
+    context: &Context<'_>,
+    executable: Executable<'a>,
+    key: &str,
+    origins: Vec<Origin<'a>>,
+) -> LocatedFinding<'a> {
     let threshold = context.input.config.complexity_threshold;
     let kind = if executable.method.is_some() {
         "Method"
     } else {
         "Executable"
     };
-    (executable.complexity > threshold).then(|| {
-        context.finding(
-            "code.complexity",
-            executable.id,
-            format!(
-                "Cyclomatic complexity {} exceeds {threshold}. {kind}: {}",
-                executable.complexity, executable.id
-            ),
-            "Simplify decisions or extract cohesive behavior, then rerun this check.",
-            1,
-            vec![Origin::new(executable.type_id, executable.location)],
-        )
-    })
+    context.finding(
+        "code.complexity",
+        key,
+        format!(
+            "Cyclomatic complexity {} exceeds {threshold}. {kind}: {}",
+            executable.complexity, executable.id
+        ),
+        "Simplify decisions or extract cohesive behavior, then rerun this check.",
+        1,
+        origins,
+    )
 }
 
 pub(super) fn method_finding<'a>(

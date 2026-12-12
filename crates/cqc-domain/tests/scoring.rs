@@ -98,6 +98,97 @@ fn method(id: &str, type_id: &str, file: &str, start: i32) -> MethodFact {
 }
 
 #[test]
+fn shared_source_findings_retain_projects_without_duplicate_file_deductions() {
+    let mut fixture = Fixture::new(&["Shared.cs"]);
+    fixture.facts.types = vec![
+        class("App:Shared", "Shared.cs"),
+        class("Tests:Shared", "Shared.cs"),
+        class("Other:Copy", "Copy.cs"),
+    ];
+    let mut shared = method("App:Shared.Run", "App:Shared", "Shared.cs", 10);
+    shared.source_identity = Some("Shared.cs:30:method".into());
+    let mut alias = method("Tests:Shared.Run", "Tests:Shared", "Shared.cs", 10);
+    alias.source_identity = shared.source_identity.clone();
+    alias.complexity = shared.complexity + 1;
+    fixture.facts.methods = vec![shared, alias];
+    fixture.changed = Some([("Shared.cs".into(), whole_file())].into());
+
+    let result = fixture.evaluate(&["code", "duplication"], true);
+    assert_eq!(result[0].findings.len(), 1);
+    let finding = &result[0].findings[0];
+    assert_eq!(finding.entity_ids, ["App:Shared", "Tests:Shared"]);
+    assert!(finding.message.contains("complexity 11 "));
+    assert!(result[1].findings.is_empty());
+
+    fixture
+        .facts
+        .methods
+        .push(method("Other:Copy.Run", "Other:Copy", "Copy.cs", 10));
+    let result = fixture.evaluate(&["code", "duplication"], true);
+    assert_eq!(result[1].findings.len(), 1);
+    let group = &result[1].findings[0];
+    assert!(group.message.contains("with 2 methods"));
+    let projects = ["App:Shared".to_owned(), "Tests:Shared".to_owned()];
+    assert_eq!(
+        (&group.entity_ids[..], &group.locations[..]),
+        (
+            &projects[..],
+            &[location("Copy.cs", 10, 19), location("Shared.cs", 10, 19)][..]
+        )
+    );
+    let file_complexity = result[0]
+        .entities
+        .iter()
+        .find(|entity| entity.kind == "file")
+        .unwrap();
+    assert_eq!(
+        file_complexity.static_complexity.as_ref().unwrap().score,
+        Some(9.0)
+    );
+    let file_duplication = result[1]
+        .entities
+        .iter()
+        .find(|entity| entity.kind == "file")
+        .unwrap();
+    assert_eq!(file_duplication.score, Some(9.0));
+}
+
+#[test]
+fn different_variants_do_not_match_themselves_and_same_line_sites_stay_distinct() {
+    let mut fixture = Fixture::new(&["Shared.cs"]);
+    fixture.config.duplicate_similarity = 0.5;
+    fixture.facts.types = vec![class("App", "Shared.cs"), class("Tests", "Shared.cs")];
+    let mut first = method("App.Run", "App", "Shared.cs", 10);
+    first.source_identity = Some("Shared.cs:30:method".into());
+    let mut variant = method("Tests.Run", "Tests", "Shared.cs", 10);
+    variant.source_identity = first.source_identity.clone();
+    variant.fingerprints.push("conditional".into());
+    fixture.facts.methods = vec![first, variant];
+
+    let result = fixture.evaluate(&["duplication"], true);
+    assert!(result[0].findings.is_empty());
+
+    let mut independent = method("Tests.Independent", "Tests", "Shared.cs", 10);
+    independent.source_identity = Some("Shared.cs:88:method".into());
+    fixture.facts.methods.push(independent);
+    let result = fixture.evaluate(&["duplication"], true);
+    assert_eq!(result[0].findings.len(), 1);
+    let group = &result[0].findings[0];
+    assert_eq!(
+        group.message,
+        "Structural duplicate group with 2 methods; minimum qualifying pair similarity 0.667."
+    );
+    assert_eq!(group.entity_ids, ["App", "Tests"]);
+}
+
+fn whole_file() -> ChangedFile {
+    ChangedFile {
+        whole_file: true,
+        hunks: Vec::new(),
+    }
+}
+
+#[test]
 fn touched_review_keeps_duplicate_counterpart_and_excludes_untouched_complexity() {
     let mut fixture = Fixture::new(&["A.cs"]);
     fixture.facts.types = vec![class("csharp:A", "A.cs"), class("csharp:B", "B.cs")];

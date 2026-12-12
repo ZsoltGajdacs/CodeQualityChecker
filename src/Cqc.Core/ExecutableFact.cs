@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Cqc.Core;
 
 public sealed record ExecutableFact
@@ -11,4 +13,6 @@ public sealed record ExecutableFact
     public string[] Fingerprints { get; init; } = [];
     public int NodeCount { get; init; }
     public int? DuplicationLines { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceIdentity { get; init; }
 }

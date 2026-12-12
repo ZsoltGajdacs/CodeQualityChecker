@@ -31,6 +31,8 @@ public sealed record MethodFact(
     public string? QualifiedName { get; init; }
     public EvidenceState? Evidence { get; init; }
     public int? DuplicationLines { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceIdentity { get; init; }
 }
 public sealed record TypeFact(string Id, string Language, Location Location, bool IsAbstract)
 {

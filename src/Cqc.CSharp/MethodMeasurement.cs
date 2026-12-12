@@ -17,12 +17,6 @@ internal sealed record MethodMeasurement
             .SelectMany(x => x.DescendantTokens().Where(t => !t.IsKind(SyntaxKind.OpenBraceToken) && !t.IsKind(SyntaxKind.CloseBraceToken))
                 .Select(t => t.GetLocation().GetLineSpan().StartLinePosition.Line)).Distinct().Count();
         if (lines == 0 && nodes.OfType<ArrowExpressionClauseSyntax>().Any()) lines = 1;
-        return new() { Complexity = 1 + nodes.Count(IsDecision), Lines = lines, NodeCount = nodes.Length };
+        return new() { Complexity = ExecutableSyntax.Complexity(nodes), Lines = lines, NodeCount = nodes.Length };
     }
-
-    private static bool IsDecision(SyntaxNode node) => node is IfStatementSyntax or ForStatementSyntax or ForEachStatementSyntax or
-        ForEachVariableStatementSyntax or WhileStatementSyntax or DoStatementSyntax or CatchClauseSyntax or ConditionalExpressionSyntax or
-        CaseSwitchLabelSyntax or CasePatternSwitchLabelSyntax or SwitchExpressionArmSyntax ||
-        node is BinaryExpressionSyntax binary && binary.Kind() is SyntaxKind.LogicalAndExpression or SyntaxKind.LogicalOrExpression or SyntaxKind.CoalesceExpression ||
-        node is ConditionalAccessExpressionSyntax;
 }

@@ -10,7 +10,7 @@ internal sealed class CompileFilePatterns(string root, string directory, string[
         var patterns = Read(item.Paths.Pattern);
         var excluded = Read(item.Paths.Exclude);
         var matches = files.Where(file => patterns.Contains(file) && !excluded.Contains(file)).ToArray();
-        return new(matches, !patterns.Complete || !excluded.Complete || patterns.Patterns.Length == 0,
+        return new(matches, !patterns.Complete || patterns.Patterns.Length == 0,
             excluded.Complete ? item.Condition : null);
     }
 
