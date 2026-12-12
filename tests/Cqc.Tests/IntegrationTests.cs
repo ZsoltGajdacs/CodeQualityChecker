@@ -70,7 +70,7 @@ public sealed class IntegrationTests
     }
 
     [Fact]
-    public async Task ResultsAreDeterministicAndUnmodeledSetupExplainsIncompleteTestScore()
+    public async Task ResultsAreDeterministicAndInitializedTestsReceiveScores()
     {
         using var workspace = FixtureWorkspace.Copy("mixed/csharp");
         await workspace.XunitReferences(await workspace.Discover());
@@ -79,16 +79,16 @@ public sealed class IntegrationTests
         var first = await service.AnalyzeAsync(request, ["tests", "duplication"], CancellationToken.None);
         var second = await service.AnalyzeAsync(request, ["tests", "duplication"], CancellationToken.None);
         Assert.Equal(System.Text.Json.JsonSerializer.Serialize(first, Wire.Json), System.Text.Json.JsonSerializer.Serialize(second, Wire.Json));
-        AssertWeakTestExplained(first);
+        AssertWeakTestScored(first);
     }
 
-    private static void AssertWeakTestExplained(AnalysisResponse first)
+    private static void AssertWeakTestScored(AnalysisResponse result)
     {
-        var tests = Assert.Single(first.Results, x => x.Family == "tests");
-        Assert.DoesNotContain(tests.Findings, finding => finding.Rule == "tests.noAssertion");
+        var tests = Assert.Single(result.Results, x => x.Family == "tests");
+        var weak = Assert.Single(tests.Findings, finding => finding.Rule == "tests.noAssertion");
+        Assert.Contains("WeakExample", weak.Message);
         var entity = Assert.Single(tests.Entities, x => x.Kind == "class");
-        Assert.Null(entity.Score);
-        Assert.Contains("syntax.incomplete", entity.Blockers); // Unmodeled field initialization is explicit evidence debt.
+        Assert.Equal(("complete", (double?)9), (tests.Status, entity.Score));
     }
 
     [Fact]
@@ -150,7 +150,7 @@ public sealed class IntegrationTests
         var typeScript = Assert.Single(code.Entities, entity => entity.EntityId == "typescript:analysis.ts");
         Assert.Null(typeScript.Score);
         Assert.Equal(10, typeScript.StaticComplexity?.Score);
-        Assert.All(result.Results, family => Assert.Equal(family.Family is "tests" or "duplication" or "dependencies" ? "incomplete" : "complete", family.Status));
+        Assert.All(result.Results, family => Assert.Equal("complete", family.Status));
         Assert.Equal(before, workspace.SourceContents());
         Assert.True(File.Exists(Path.Combine(workspace.Root, ".cqc", EvidenceBundle.FileName)));
         var readOnly = await service.AnalyzeAsync(new() { ProjectRoot = workspace.Root }, ["code"], CancellationToken.None);

@@ -1,12 +1,13 @@
+mod grouping;
+
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::format;
 use alloc::vec::Vec;
 
-use crate::{FamilyResult, TypeFact, components};
+use crate::{FamilyResult, TypeFact};
 
+use self::grouping::Variants;
 use super::aggregation::{Contribution, Family, SelectedEvidence, finish};
-use super::complexity::decimal;
-use super::{Context, Executable, LocatedFinding, Origin};
+use super::{Context, Executable, LocatedFinding};
 
 pub(super) fn evaluate(context: &Context<'_>) -> FamilyResult {
     let (candidates, contributions) = candidates(context);
@@ -99,49 +100,21 @@ fn groups<'a>(
     candidates: &[Executable<'a>],
     threshold: f64,
 ) -> Vec<LocatedFinding<'a>> {
-    let by_id: BTreeMap<_, _> = candidates
-        .iter()
-        .map(|candidate| (candidate.id, candidate))
-        .collect();
-    let matches = matching(context, candidates, threshold);
+    let variants = Variants::new(candidates);
+    let matches = matching(context, &variants.representatives, threshold);
     if context.interrupted() {
         return Vec::new();
     }
-    let links = matches.iter().map(|(left, right, _)| (*left, *right));
-    let groups = components(by_id.keys().copied(), links, false);
-    let mut owners = BTreeMap::new();
-    for (index, group) in groups.iter().enumerate() {
-        for &id in group {
-            owners.insert(id, index);
-        }
-    }
-    let mut minimums = BTreeMap::<_, f64>::new();
-    for (left, _, similarity) in matches {
-        minimums
-            .entry(owners[left])
-            .and_modify(|previous| *previous = previous.min(similarity))
-            .or_insert(similarity);
-    }
-    groups.into_iter().enumerate().filter(|(_, group)| group.len() > 1).map(|(index, group)| {
-        let members: Vec<_> = group.iter().map(|id| by_id[id]).collect();
-        let kind = if members.iter().all(|member| member.method.is_some()) { "methods" } else { "executable bodies" };
-        let minimum = decimal(minimums[&index], 3);
-        context.finding(
-            "duplication.group", &group.join("|"),
-            format!("Structural duplicate group with {} {kind}; minimum qualifying pair similarity {minimum}.", group.len()),
-            "Inspect all locations and extract shared behavior only when it improves cohesion; parameterized test cases may be intentional.",
-            1, members.iter().map(|member| Origin::new(member.type_id, member.location)).collect(),
-        )
-    }).collect()
+    variants.findings(context, &matches)
 }
 
 fn matching<'a>(
     context: &Context<'_>,
-    candidates: &[Executable<'a>],
+    candidates: &[&Executable<'a>],
     threshold: f64,
 ) -> Vec<(&'a str, &'a str, f64)> {
     let mut groups = BTreeMap::<_, Vec<_>>::new();
-    for candidate in candidates {
+    for &candidate in candidates {
         groups
             .entry(candidate.language)
             .or_default()
@@ -187,6 +160,9 @@ fn append_language_matches<'a>(
         let direct = threshold == 0.0 || remaining >= 32 && density >= remaining * 2;
         let candidate_indexes = (!direct).then(|| candidate_indexes(set, &postings, left));
         let append = |right: usize| {
+            if same_source(members[left], members[right]) {
+                return None;
+            }
             similarity(set, &sets[right], threshold)
                 .map(|score| (members[left].id, members[right].id, score))
         };
@@ -209,6 +185,11 @@ fn append_language_matches<'a>(
         }
     }
 }
+
+fn same_source(left: &Executable<'_>, right: &Executable<'_>) -> bool {
+    left.source_identity.is_some() && left.source_identity == right.source_identity
+}
+
 fn candidate_indexes(
     set: &BTreeSet<&str>,
     postings: &BTreeMap<&str, Vec<usize>>,

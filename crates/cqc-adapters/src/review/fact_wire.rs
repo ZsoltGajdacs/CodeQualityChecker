@@ -141,6 +141,7 @@ fn method_fact(item: &Value) -> MethodFact {
         qualified_name: optional_text(item, "qualifiedName"),
         evidence: non_null(item, "evidence").map(evidence),
         duplication_lines: optional_number(item, "duplicationLines"),
+        source_identity: optional_text(item, "sourceIdentity"),
     }
 }
 
@@ -155,6 +156,7 @@ fn executable(item: &Value) -> ExecutableFact {
         fingerprints: texts(item, "fingerprints"),
         node_count: number(item, "nodeCount"),
         duplication_lines: optional_number(item, "duplicationLines"),
+        source_identity: optional_text(item, "sourceIdentity"),
     }
 }
 

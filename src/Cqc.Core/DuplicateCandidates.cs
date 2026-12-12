@@ -5,6 +5,8 @@ internal sealed record DuplicateMatch(StructuralExecutable Left, StructuralExecu
 /// <summary>Exact Jaccard search. Postings exclude disjoint pairs; dense postings use direct comparison.</summary>
 internal sealed class DuplicateCandidates(StructuralExecutable[] executables, CancellationToken token)
 {
+    private readonly record struct Candidate(StructuralExecutable Body, HashSet<string> Fingerprints);
+
     internal long Comparisons { get; private set; }
 
     internal IEnumerable<DuplicateMatch> Matches(double threshold) => executables
@@ -13,33 +15,40 @@ internal sealed class DuplicateCandidates(StructuralExecutable[] executables, Ca
     private IEnumerable<DuplicateMatch> MatchesGroup(StructuralExecutable[] members, double threshold)
     {
         token.ThrowIfCancellationRequested();
-        var sets = members.Select(executable => executable.Fingerprints.ToHashSet(StringComparer.Ordinal)).ToArray();
-        var postings = sets.SelectMany((set, index) => set.Select(fingerprint => (fingerprint, index)))
+        var candidates = members.Select(executable => new Candidate(executable, executable.Fingerprints.ToHashSet(StringComparer.Ordinal))).ToArray();
+        var postings = candidates.SelectMany((candidate, index) => candidate.Fingerprints.Select(fingerprint => (fingerprint, index)))
             .ToLookup(entry => entry.fingerprint, entry => entry.index, StringComparer.Ordinal);
         for (var left = 0; left < members.Length; left++)
         {
             token.ThrowIfCancellationRequested();
-            foreach (var right in Candidates(left, sets, postings, threshold))
+            foreach (var right in Candidates(left, candidates, postings, threshold))
             {
                 token.ThrowIfCancellationRequested();
-                if (SizeBound(sets[left], sets[right]) < threshold) continue;
-                Comparisons++;
-                var shared = sets[left].Count(sets[right].Contains);
-                var total = sets[left].Count + sets[right].Count - shared;
-                var similarity = total == 0 ? 0 : (double)shared / total;
-                if (similarity >= threshold) yield return new(members[left], members[right], similarity);
+                if (Match(candidates[left], candidates[right], threshold) is { } match)
+                    yield return match;
             }
         }
     }
 
-    private IEnumerable<int> Candidates(int left, HashSet<string>[] sets, ILookup<string, int> postings, double threshold)
+    private DuplicateMatch? Match(Candidate left, Candidate right, double threshold)
     {
-        var remaining = sets.Length - left - 1;
-        // Repeatedly merging ubiquitous postings costs more than checking a dense set directly.
-        if (threshold == 0 || remaining >= 32 && sets[left].Sum(fingerprint => (long)postings[fingerprint].Count()) >= 2L * remaining)
+        if (left.Body.SourceIdentity is { } source && source == right.Body.SourceIdentity) return null;
+        if (SizeBound(left.Fingerprints, right.Fingerprints) < threshold) return null;
+        Comparisons++;
+        var shared = left.Fingerprints.Count(right.Fingerprints.Contains);
+        var total = left.Fingerprints.Count + right.Fingerprints.Count - shared;
+        var similarity = total == 0 ? 0 : (double)shared / total;
+        return similarity >= threshold ? new(left.Body, right.Body, similarity) : null;
+    }
+
+    private IEnumerable<int> Candidates(int left, Candidate[] members, ILookup<string, int> postings, double threshold)
+    {
+        var remaining = members.Length - left - 1;
+        var fingerprints = members[left].Fingerprints;
+        if (threshold == 0 || HasDensePostings(remaining, fingerprints, postings))
             return Enumerable.Range(left + 1, remaining);
         var candidates = new HashSet<int>();
-        foreach (var fingerprint in sets[left])
+        foreach (var fingerprint in fingerprints)
             foreach (var right in postings[fingerprint])
             {
                 token.ThrowIfCancellationRequested();
@@ -47,6 +56,10 @@ internal sealed class DuplicateCandidates(StructuralExecutable[] executables, Ca
             }
         return candidates.Order();
     }
+
+    // Repeatedly merging ubiquitous postings costs more than checking a dense set directly.
+    private static bool HasDensePostings(int remaining, HashSet<string> fingerprints, ILookup<string, int> postings) =>
+        remaining >= 32 && fingerprints.Sum(fingerprint => (long)postings[fingerprint].Count()) >= 2L * remaining;
 
     private static double SizeBound(HashSet<string> left, HashSet<string> right) =>
         (double)Math.Min(left.Count, right.Count) / Math.Max(left.Count, right.Count);

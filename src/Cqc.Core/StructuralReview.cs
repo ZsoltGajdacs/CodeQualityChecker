@@ -9,11 +9,14 @@ internal static class StructuralReview
         var blockers = types.GroupBy(type => type.Id, StringComparer.Ordinal).ToDictionary(group => group.Key,
             group => group.Any(type => complexity.DeclarationBlockers(type).Length != 0), StringComparer.Ordinal);
         var assessed = types.Where(type => complexity.HasExecutables(type.Id) || blockers[type.Id]).ToArray();
-        var findings = assessed.Select(type => type.Id).Distinct(StringComparer.Ordinal).SelectMany(id => complexity.Findings(id, config));
+        var findings = complexity.Findings(config).ToArray();
+        var origins = findings.Where(entry => entry.Origins.Length > 1)
+            .ToDictionary(entry => entry.Finding.Id, entry => entry.Origins, StringComparer.Ordinal);
         var unavailable = context.Structure.UnavailableSelectedFiles;
         var report = context.Finish(new()
         {
-            Family = "code", Types = assessed, Findings = findings, Incomplete = unavailable.Count != 0,
+            Family = "code", Types = assessed, Findings = findings.Select(entry => entry.Finding), Incomplete = unavailable.Count != 0,
+            FindingOrigins = id => origins.GetValueOrDefault(id) ?? [],
             Contributions = complexity.Contributions(sourceOnly: true),
             IncludeTouchedDeclaration = (type, scope) => scope.Includes(type.Location) && complexity.DeclarationBlockers(type).Length != 0,
             Aggregate = selected => selected.Assess(staticScore: true,

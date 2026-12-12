@@ -56,6 +56,29 @@ public sealed class ChangedScoringTests
         Assert.All(scoped.Entities, entity => Assert.Empty(entity.Metrics));
     }
 
+    [Fact]
+    public async Task SharedComplexityUsesOnlyTouchedVariantOrigins()
+    {
+        using var workspace = FixtureWorkspace.Empty();
+        var request = await Evaluate(workspace);
+        var touched = request.Facts.Methods[0] with { Location = new(File, 2, 3), Complexity = 12, SourceIdentity = "Example.cs:10" };
+        var untouched = touched with { Id = "other", TypeId = "B", Location = new(File, 2, 2), Complexity = 15 };
+        var facts = request.Facts with
+        {
+            Types = [request.Facts.Types[0], request.Facts.Types[0] with { Id = "B" }],
+            Methods = [touched, untouched]
+        };
+        var result = Assert.Single(QualityEngine.Evaluate(request with
+        {
+            Facts = facts, Snapshot = request.Snapshot with { SourceOnly = true }, Families = ["code"]
+        }));
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("A", Assert.Single(finding.EntityIds));
+        Assert.Equal(touched.Location, Assert.Single(finding.Locations));
+        Assert.Contains("Cyclomatic complexity 12", finding.Message);
+        Assert.Equal(9, Assert.Single(result.Entities, e => e.Kind == "file").StaticComplexity?.Score);
+    }
+
     private static void AssertEntities(FamilyResult family) =>
         Assert.Equal(new[] { ("class", "A"), ("file", $"file:{File}") },
             family.Entities.Select(entity => (entity.Kind, entity.EntityId)));

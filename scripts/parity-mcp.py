@@ -16,7 +16,7 @@ import tempfile
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures'
-CASES = ('mixed', 'csharp', 'java', 'typescript', 'maven-reactor', 'maven-generated')
+CASES = ('mixed', 'csharp', 'csharp-shared', 'java', 'typescript', 'maven-reactor', 'maven-generated')
 TOOLS = ('inspect_project', 'check_code_quality', 'check_uncommitted_changes_quality',
          'check_test_quality', 'check_duplication', 'check_dependencies', 'check_hotspots', 'check_all')
 PAGE_TOOL = 'get_report_page'
@@ -50,6 +50,11 @@ def copy_case(case, root):
     git(root, 'commit', '-qm', 'Public parity fixture')
     if case == 'mixed':
         change_mixed_checkout(root)
+    if case == 'csharp-shared':
+        shared = root / 'Shared.cs'
+        shared.write_text(shared.read_text(encoding='utf-8').replace('offset > 2', 'offset > 3')
+                          .replace('12 + 3 * 4', '12 + 3 * 6')
+                          .replace('value += 11;', 'value += 12;'), encoding='utf-8')
 
 
 def change_mixed_checkout(root):
@@ -230,6 +235,34 @@ def run_case(sessions, case, root, tools):
 def compare_tool(sessions, label, name, arguments):
     reference, candidate = [capture(session, name, arguments) for session in sessions]
     compare_at(f'{label}/{name}', reference, candidate)
+    if label == 'csharp-shared' and name == 'check_uncommitted_changes_quality':
+        verify_shared_csharp(candidate['raw'])
+
+
+def verify_shared_csharp(report):
+    results = {family['family']: family for family in report['results']}
+    code = results['code']
+    if (code['status'], code['scoredFileCount']) != ('complete', 1):
+        raise AssertionError('The changed shared file must receive one static complexity score')
+    duplication = results['duplication']
+    if (duplication['status'], len(duplication['findings'])) != ('complete', 2):
+        raise AssertionError('The shared method and initializer must each produce one duplicate group')
+    verify_shared_clone_groups(duplication['findings'])
+
+
+def verify_shared_clone_groups(groups):
+    expected_kinds = {'with 2 methods', 'with 2 executable bodies'}
+    observed_kinds = {group['message'].split(';', 1)[0].split('group ', 1)[1] for group in groups}
+    if observed_kinds != expected_kinds:
+        raise AssertionError(f'Unexpected clone groups {observed_kinds}')
+    for group in groups:
+        verify_shared_clone_origins(group)
+
+
+def verify_shared_clone_origins(group):
+    observed = (len(group['entityIds']), {location['file'] for location in group['locations']})
+    if observed != (2, {'Shared.cs', 'First/Independent.cs'}):
+        raise AssertionError('The clone group must retain both shared project origins and two authored bodies')
 
 
 def compare_inspection_scopes(sessions, root):

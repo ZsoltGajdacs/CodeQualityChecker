@@ -90,6 +90,7 @@ pub struct MethodFact {
     pub qualified_name: Option<String>,
     pub evidence: Option<EvidenceState>,
     pub duplication_lines: Option<i32>,
+    pub source_identity: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -103,6 +104,7 @@ pub struct ExecutableFact {
     pub fingerprints: Vec<String>,
     pub node_count: i32,
     pub duplication_lines: Option<i32>,
+    pub source_identity: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

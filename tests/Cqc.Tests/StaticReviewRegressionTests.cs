@@ -15,7 +15,7 @@ public sealed class StaticReviewRegressionTests
         using var workspace = FixtureWorkspace.Empty();
         await ChangedScopeTests.Write(workspace, ".cqc.json", """{"complexityThreshold": 1}""");
         await ChangedScopeTests.Initialize(workspace);
-        await ChangedScopeTests.Write(workspace, "Broken.cs", "partial class Example { int field = 1; }");
+        await ChangedScopeTests.Write(workspace, "Broken.cs", "partial class Example { int field = ; }");
         await ChangedScopeTests.Write(workspace, "Healthy.cs", "partial class Example { int Value(bool flag) => flag ? 1 : 2; }");
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -35,10 +35,11 @@ public sealed class StaticReviewRegressionTests
     }
 
     [Fact]
-    public async Task SourceOnlyDiagnosticsReportEachConstructAndConfigurationReason()
+    public async Task SourceOnlyDiagnosticsReportTopLevelStatementsAndConfigurationReasons()
     {
         using var workspace = FixtureWorkspace.Empty();
-        await ChangedScopeTests.Write(workspace, "Constructs.cs", """
+        await ChangedScopeTests.Write(workspace, "Program.cs", """
+            System.Console.WriteLine(1);
             class Example(int value)
             {
                 int field = value;
@@ -56,10 +57,9 @@ public sealed class StaticReviewRegressionTests
         var page = await McpTests.Read(client, "get_report_page",
             new { reportId = McpTests.ReportId(summary), section = "diagnostics" }, timeout.Token);
         var diagnostics = page.GetProperty("items").EnumerateArray().ToArray();
-        var constructs = diagnostics.Where(item => Matches(item, "Constructs.cs", "csharp.unmodeled_executable")).ToArray();
-        Assert.Equal(new[] { 1, 3, 4 }, constructs.Select(item => item.GetProperty("location").GetProperty("startLine").GetInt32()));
-        Assert.Equal(new[] { "primary constructor", "field initializer", "property initializer" },
-            constructs.Select(item => item.GetProperty("construct").GetString()));
+        var construct = Assert.Single(diagnostics, item => Matches(item, "Program.cs", "csharp.unmodeled_executable"));
+        Assert.Equal(1, construct.GetProperty("location").GetProperty("startLine").GetInt32());
+        Assert.Equal("top-level statement", construct.GetProperty("construct").GetString());
         Assert.Contains(diagnostics, item => Matches(item, "Configured/App.cs", "csharp.compile_configuration")
             && item.GetProperty("message").GetString()!.Contains("TargetFramework", StringComparison.Ordinal));
         var java = Assert.Single(diagnostics, item => Matches(item, "Broken.java", "syntax.parse"));

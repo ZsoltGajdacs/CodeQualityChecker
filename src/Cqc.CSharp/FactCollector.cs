@@ -8,6 +8,7 @@ internal sealed class FactCollector
 {
     public List<TypeFact> Types { get; } = [];
     public List<MethodFact> Methods { get; } = [];
+    public List<ExecutableFact> Executables { get; } = [];
     public List<DependencyFact> Dependencies { get; } = [];
     public List<ClassDeclarationFact> ClassDeclarations { get; } = [];
 
@@ -38,14 +39,21 @@ internal sealed class FactCollector
         };
         Types.Add(type);
         CollectClassDeclaration(type, declaration, symbol.TypeKind, syntaxComplete);
+        CollectExecutables(declaration, type, context);
+        if (!context.SourceOnly) Dependencies.AddRange(TypeDependencies.Read(declaration, symbol, context));
+    }
+
+    private void CollectExecutables(BaseTypeDeclarationSyntax declaration, TypeFact type, SourceAnalysisContext context)
+    {
+        if (context.Options.Complete && declaration is TypeDeclarationSyntax initializedType)
+            Executables.AddRange(InitializationFacts.InType(initializedType, type.Id, context));
         foreach (var method in MethodDeclarations.InType(declaration))
         {
             if (MethodDeclarations.Symbol(method, context.Model, context.Token) is { } methodSymbol)
             {
-                Methods.Add(MethodFacts.Create(method, methodSymbol, context, isTest));
+                Methods.Add(MethodFacts.Create(method, methodSymbol, context, type.IsTest));
             }
         }
-        if (!context.SourceOnly) Dependencies.AddRange(TypeDependencies.Read(declaration, symbol, context));
     }
 
     private void CollectClassDeclaration(TypeFact type, BaseTypeDeclarationSyntax declaration, TypeKind kind, bool syntaxComplete)
@@ -62,6 +70,7 @@ internal sealed class FactCollector
 
 internal sealed record SourceAnalysisContext(SemanticModel Model, CancellationToken Token, ProjectCompilation Project)
 {
+    public bool IsSharedSource { get; init; }
     public SourceOptions Options => Project.Source.Options;
     public ProjectSymbolIdentity Identity => Project.Identity;
     public string ContextId => Project.Context.Id;

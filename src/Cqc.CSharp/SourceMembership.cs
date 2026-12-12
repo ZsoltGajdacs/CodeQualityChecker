@@ -2,7 +2,7 @@ using Cqc.Core;
 
 namespace Cqc.CSharp;
 
-internal sealed record SourceMembership(ILookup<string, string> Files, SyntaxGap[] Gaps)
+internal sealed record SourceMembership(ILookup<string, string> Files, SyntaxGap[] Gaps, IReadOnlySet<string> SharedFiles)
 {
     public static SourceMembership Resolve(ProjectSnapshot snapshot, ProjectOwnership ownership,
         IReadOnlyDictionary<string, StaticProjectSettings> settings, CancellationToken token) =>
@@ -26,14 +26,21 @@ internal sealed record SourceMembership(ILookup<string, string> Files, SyntaxGap
         {
             var assignments = new List<(string Project, string File)>();
             var gaps = new List<SyntaxGap>();
+            var shared = new HashSet<string>(StringComparer.Ordinal);
             foreach (var file in files)
             {
+                token.ThrowIfCancellationRequested();
                 if (claims.Contains(file))
-                    Assign(file, claims[file].ToArray(), assignments, gaps);
+                {
+                    var definite = claims[file].Where(claim => claim.Included == true).ToArray();
+                    assignments.AddRange(definite.Select(claim => (claim.Project, file)));
+                    if (definite.Length > 1) shared.Add(file);
+                    if (UnresolvedClaim(file, claims[file]) is { } gap) gaps.Add(gap);
+                }
                 else if (!itemPaths.Contains(file) && ownership.ForFile(file) is null)
                     assignments.Add((".", file));
             }
-            return new(assignments.ToLookup(item => item.Project, item => item.File, StringComparer.Ordinal), gaps.ToArray());
+            return new(assignments.ToLookup(item => item.Project, item => item.File, StringComparer.Ordinal), gaps.ToArray(), shared);
         }
 
         private IEnumerable<Claim> ProjectFiles(KeyValuePair<string, StaticProjectSettings> project, IEnumerable<string> defaults)
@@ -73,18 +80,13 @@ internal sealed record SourceMembership(ILookup<string, string> Files, SyntaxGap
         }
     }
 
-    private static void Assign(string file, Claim[] owners, List<(string Project, string File)> assignments, List<SyntaxGap> gaps)
+    private static SyntaxGap? UnresolvedClaim(string file, IEnumerable<Claim> claims)
     {
-        if (owners is [{ Included: true } owner])
+        var unresolved = claims.Where(claim => claim.Included is null).Select(claim => claim.Project).Order(StringComparer.Ordinal).ToArray();
+        return unresolved.Length == 0 ? null : new(file, "csharp", null, "csharp.compile_configuration")
         {
-            assignments.Add((owner.Project, file));
-            return;
-        }
-        var projects = string.Join(", ", owners.Select(owner => owner.Project).Order(StringComparer.Ordinal));
-        var reason = owners.Any(owner => owner.Included is null)
-            ? "Cannot statically determine Compile membership in "
-            : "Multiple projects compile this source file: ";
-        gaps.Add(new(file, "csharp", null, "csharp.compile_configuration") { Message = reason + projects + "." });
+            Message = "Cannot statically determine Compile membership in " + string.Join(", ", unresolved) + "."
+        };
     }
 
     private sealed record Claim(string File, string Project, bool? Included);

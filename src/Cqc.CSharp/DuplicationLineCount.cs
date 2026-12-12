@@ -4,13 +4,13 @@ namespace Cqc.CSharp;
 
 internal static class DuplicationLineCount
 {
-    public static int Measure(SyntaxNode? body)
-    {
-        if (body is null) return 0;
+    public static int Measure(SyntaxNode? body) => body is null ? 0 : Measure(body.SyntaxTree, [body]);
 
-        var sourceLines = body.SyntaxTree.GetText().Lines;
+    public static int Measure(SyntaxTree tree, IEnumerable<SyntaxNode> bodies)
+    {
+        var sourceLines = tree.GetText().Lines;
         var codeLines = new HashSet<int>();
-        foreach (var token in MethodDeclarations.BodyCodeTokens(body))
+        foreach (var token in bodies.SelectMany(ExecutableSyntax.CodeTokens))
         {
             int line = sourceLines.GetLineFromPosition(token.SpanStart).LineNumber;
             foreach (var part in token.Text.AsSpan().EnumerateLines())

@@ -39,13 +39,15 @@ internal sealed record StructuralExecutable
     public int? DuplicationLines { get; init; }
     public bool Syntax { get; init; }
     public bool IsMethod { get; init; }
+    public string? SourceIdentity { get; init; }
 
     internal static StructuralExecutable FromMethod(MethodFact method) =>
         new()
         {
             Id = method.Id, TypeId = method.TypeId, Language = method.Language, Location = method.Location,
             Complexity = method.Complexity, Fingerprints = method.Fingerprints, NodeCount = method.NodeCount,
-            DuplicationLines = method.DuplicationLines, Syntax = AssessmentEvidence.Of(method).Syntax, IsMethod = true
+            DuplicationLines = method.DuplicationLines, Syntax = AssessmentEvidence.Of(method).Syntax, IsMethod = true,
+            SourceIdentity = method.SourceIdentity
         };
 
     internal static StructuralExecutable FromExecutable(ExecutableFact executable) =>
@@ -53,6 +55,6 @@ internal sealed record StructuralExecutable
         {
             Id = executable.Id, TypeId = executable.TypeId, Language = executable.Language, Location = executable.Location,
             Complexity = executable.Complexity, Fingerprints = executable.Fingerprints, NodeCount = executable.NodeCount,
-            DuplicationLines = executable.DuplicationLines, Syntax = true
+            DuplicationLines = executable.DuplicationLines, Syntax = true, SourceIdentity = executable.SourceIdentity
         };
 }

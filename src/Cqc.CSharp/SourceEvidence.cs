@@ -8,16 +8,28 @@ namespace Cqc.CSharp;
 /// <summary>Tracks syntax separately from each project's semantic context.</summary>
 internal static class SourceEvidence
 {
-    private sealed record UnmodeledExecutable(string Construct, SyntaxNode Node);
-
     internal static bool HasCompleteSyntax(BaseTypeDeclarationSyntax declaration, SourceAnalysisContext context) =>
-        context.Options.Complete && !declaration.GetDiagnostics().Any(x => x.Severity == DiagnosticSeverity.Error);
+        context.Options.Complete && NoErrors(declaration) &&
+        (declaration is not TypeDeclarationSyntax type || UnavailablePrimaryConstructor(type, context.Options.ParseOptions) is null);
+
+    internal static bool NoErrors(SyntaxNode node) => !node.GetDiagnostics().Any(item => item.Severity == DiagnosticSeverity.Error);
+
+    internal static LanguageVersion? UnavailablePrimaryConstructor(TypeDeclarationSyntax declaration, CSharpParseOptions options)
+    {
+        if (declaration.ParameterList is null) return null;
+        var minimum = declaration switch
+        {
+            RecordDeclarationSyntax { ClassOrStructKeyword.RawKind: not (int)SyntaxKind.None } => LanguageVersion.CSharp10,
+            RecordDeclarationSyntax => LanguageVersion.CSharp9,
+            _ => LanguageVersion.CSharp12
+        };
+        return options.LanguageVersion < minimum ? minimum : null;
+    }
 
     internal static EvidenceState Type(BaseTypeDeclarationSyntax declaration, SourceAnalysisContext context, bool syntaxComplete)
     {
-        var syntax = syntaxComplete && !Unmodeled(declaration).Any();
         var semantic = !context.SourceOnly && !context.Model.GetDiagnostics(declaration.Span, context.Token).Any(x => x.Severity == DiagnosticSeverity.Error);
-        return new(syntax, true, semantic, semantic, context.VerifiedContext, []);
+        return new(syntaxComplete, true, semantic, semantic, context.VerifiedContext, []);
     }
 
     internal static IEnumerable<SyntaxGap> Gaps(ParsedProject project, CancellationToken token)
@@ -33,40 +45,20 @@ internal static class SourceEvidence
             yield return new(tree.FilePath, "csharp", project.ContextId, "csharp.parse")
             { Message = $"{diagnostic.Id}: {diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture)}", Location = SourceLocation.Of(diagnostic.Location) };
         var root = tree.GetRoot(token);
-        foreach (var statement in root.ChildNodes().OfType<GlobalStatementSyntax>())
-            yield return Gap(project.ContextId, new("top-level statement", statement), unknownEntities: true);
-        foreach (var executable in root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>().SelectMany(Unmodeled))
-            yield return Gap(project.ContextId, executable, unknownEntities: false);
-    }
-
-    private static SyntaxGap Gap(string context, UnmodeledExecutable executable, bool unknownEntities)
-    {
-        var location = SourceLocation.Of(executable.Node);
-        return new(location.File, "csharp", context, "csharp.unmodeled_executable")
+        foreach (var declaration in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
         {
-            UnknownEntities = unknownEntities, Location = location, Construct = executable.Construct,
-            Message = $"CQC cannot measure the {executable.Construct}."
-        };
+            if (declaration.ParameterList is { } parameters && UnavailablePrimaryConstructor(declaration, project.Options.ParseOptions) is { } minimum)
+                yield return new(tree.FilePath, "csharp", project.ContextId, "csharp.parse")
+                {
+                    Location = SourceLocation.Of(parameters), Construct = "primary constructor",
+                    Message = "The primary constructor requires C# " + minimum.ToDisplayString() + "."
+                };
+        }
+        foreach (var statement in root.ChildNodes().OfType<GlobalStatementSyntax>())
+            yield return new(tree.FilePath, "csharp", project.ContextId, "csharp.unmodeled_executable")
+            {
+                Location = SourceLocation.Of(statement), Construct = "top-level statement",
+                Message = "CQC cannot measure the top-level statement."
+            };
     }
-
-    private static IEnumerable<UnmodeledExecutable> Unmodeled(BaseTypeDeclarationSyntax declaration)
-    {
-        if (declaration is TypeDeclarationSyntax { ParameterList: { } parameters })
-            yield return new("primary constructor", parameters);
-        foreach (var initializer in declaration.ChildNodes().SelectMany(Initializers))
-            yield return initializer;
-    }
-
-    private static IEnumerable<UnmodeledExecutable> Initializers(SyntaxNode member) => member switch
-    {
-        FieldDeclarationSyntax field when !field.Modifiers.Any(SyntaxKind.ConstKeyword) =>
-            Initializers(field.Declaration, "field initializer"),
-        EventFieldDeclarationSyntax field => Initializers(field.Declaration, "event initializer"),
-        PropertyDeclarationSyntax { Initializer: { } initializer } => [new("property initializer", initializer)],
-        _ => []
-    };
-
-    private static IEnumerable<UnmodeledExecutable> Initializers(VariableDeclarationSyntax declaration, string construct) =>
-        declaration.Variables.Select(variable => variable.Initializer).OfType<EqualsValueClauseSyntax>()
-            .Select(initializer => new UnmodeledExecutable(construct, initializer));
 }
